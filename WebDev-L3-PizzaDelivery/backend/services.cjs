@@ -23,14 +23,14 @@ function services(demo){
     secure:env.SMTP_PORT==='465',requireTLS:true,auth:{user:env.SMTP_USER,pass:env.SMTP_PASS}})
   const jwt=demo?null:require('jsonwebtoken')
   const sessions=new Map()
-  async function mail(to,subject,text){
+  async function mail(to,subject,text,html){
     if(demo)return console.log('[Demo mail]',to,subject,text)
-    if(smtp)return smtp.sendMail({from:env.MAIL_FROM,to,subject,text})
+    if(smtp)return smtp.sendMail({from:env.MAIL_FROM,to,subject,text,html})
     // Some hosts block SMTP ports, so mail can also go through Brevo over HTTPS.
     const [,name,address]=env.MAIL_FROM.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/)||[,'',env.MAIL_FROM.trim()]
     const res=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',signal:AbortSignal.timeout(12000),
       headers:{'Content-Type':'application/json','api-key':env.BREVO_API_KEY},
-      body:JSON.stringify({sender:{email:address,name:name||'Forno'},to:[{email:to}],subject,textContent:text})})
+      body:JSON.stringify({sender:{email:address,name:name||'Forno'},to:[{email:to}],subject,textContent:text,...(html&&{htmlContent:html})})})
     if(!res.ok)throw Error('Brevo rejected the email with status '+res.status)
   }
   async function razor(path,body){

@@ -78,6 +78,7 @@ render.yaml in the repository root describes one free web service that serves th
 - backend/menu.cjs defines six recipes and validates ingredient combinations. The server recalculates totals and limits each order to one pizza.
 - backend/server.cjs handles access controls, order transitions, inventory and the one-minute stock check. Each ingredient is reserved once at checkout. Retrying the same pizza reuses the open reservation and Razorpay order and restarts its 15-minute window. Abandoned reservations return to stock after 15 minutes on the next scheduled check. Paid orders retain that deduction.
 - backend/services.cjs handles scrypt password storage, JWT sessions, email and Razorpay test requests. Account links expire in 30 minutes.
+- backend/alert.cjs builds the low inventory email, with the full stock table and the low ingredients highlighted.
 - backend/store.cjs provides a transactional MongoDB store and a separate in-memory demo store.
 - backend/test.cjs exercises the demo API including duplicate confirmation, access controls, stock exhaustion, status updates and password resets.
 

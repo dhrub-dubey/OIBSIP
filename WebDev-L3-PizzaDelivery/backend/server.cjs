@@ -1,6 +1,7 @@
 const express=require('express')
 const path=require('node:path')
 const {items,recipes,quote,stages}=require('./menu.cjs')
+const lowStock=require('./alert.cjs')
 const {services,hash,matches,digest,token}=require('./services.cjs')
 const connect=require('./store.cjs')
 function ensure(condition,message,status=400){
@@ -195,7 +196,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   })
   async function tick(){
     attempts.clear()
-    const low=await db(async t=>{
+    const {low,stock:current}=await db(async t=>{
       const stock=await t.get('stock','menu')
       const pending=await t.list('orders',{state:'pending'})
       for(const row of pending)if(Date.now()-row.created>900000){
@@ -207,14 +208,15 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       const fresh=ids.filter(i=>!stock.alerted.includes(i))
       stock.alerted=ids
       await t.put('stock',stock)
-      return fresh.map(i=>({id:i,line:items[i].name+' — '+stock.counts[i]}))
+      return {low:fresh,stock}
     })
     if(low.length)try{
-      await svc.mail(svc.admin,'Forno | Low inventory',low.map(x=>x.line).join('\n'))
+      const {subject,text,html}=lowStock(current,low,svc.url)
+      await svc.mail(svc.admin,subject,text,html)
     }catch(e){
       await db(async t=>{
         const stock=await t.get('stock','menu')
-        stock.alerted=stock.alerted.filter(id=>!low.some(x=>x.id===id))
+        stock.alerted=stock.alerted.filter(id=>!low.includes(id))
         await t.put('stock',stock)
       })
       throw e

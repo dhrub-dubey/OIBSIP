@@ -4,7 +4,7 @@ const assert=require('node:assert/strict')
 const crypto=require('node:crypto')
 const {once}=require('node:events')
 const connect=require('./store.cjs')
-const {recipes}=require('./menu.cjs')
+const {items,recipes}=require('./menu.cjs')
 const secret='razorpay-secret'
 const mails=[],brevo=[],payments={}
 let mailDown=false,captures=0,created=0
@@ -74,6 +74,11 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   assert.equal(alerts().length,1)
   assert.equal(alerts()[0].to,'kitchen@example.test')
   assert.match(alerts()[0].text,/Classic hand-tossed — 19/)
+  assert.equal(alerts()[0].subject,'Forno | Low inventory: Classic hand-tossed (19 left)')
+  const {html}=alerts()[0]
+  for(const item of items)assert.ok(html.includes('>'+item.name.replace('&','&amp;')+'</td>'),item.name)
+  assert.equal(html.split('>Low</span>').length-1,1)
+  assert.equal(html.split('>In stock</span>').length-1,items.length-1)
   await call('admin/stock',{id:0,value:50},admin)
   await call('admin/stock',{id:0,value:5},admin)
   await tick()
@@ -89,8 +94,9 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
 
 test('mail can use Brevo when SMTP is unavailable',async()=>{
   Object.assign(process.env,{BREVO_API_KEY:'example',SMTP_HOST:'',SMTP_USER:'',SMTP_PASS:''})
-  await services(false).mail('kitchen@example.test','Subject','Text')
+  await services(false).mail('kitchen@example.test','Subject','Text','<p>Text</p>')
   assert.equal(brevo[0].key,'example')
   assert.deepEqual(brevo[0].body.sender,{email:'sender@example.test',name:'Forno'})
   assert.equal(brevo[0].body.to[0].email,'kitchen@example.test')
+  assert.equal(brevo[0].body.htmlContent,'<p>Text</p>')
 })
