@@ -11,9 +11,10 @@ self.addEventListener('install',()=>self.skipWaiting())
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
 self.addEventListener('push',event=>event.waitUntil((async()=>{
   const {role,title,body,tag}=event.data.json()
-  // Someone already looking at that page sees the message there instead.
+  // A customer already looking at the page sees the message there instead.
+  // The kitchen always gets one, because its screen is often open with nobody watching.
   const looking=(await windows()).find(c=>c.focused&&c.visibilityState==='visible')
-  if(looking&&await roleOf(looking)===role)return
+  if(role!=='admin'&&looking&&await roleOf(looking)===role)return
   await self.registration.showNotification(title,{body,tag,renotify:true,requireInteraction:role==='admin',data:{role}})
 })()))
 self.addEventListener('notificationclick',event=>{

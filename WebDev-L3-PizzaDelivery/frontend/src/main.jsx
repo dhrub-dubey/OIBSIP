@@ -72,9 +72,9 @@ async function subscribe(role,tries=6){
  }
 }
 const alertState=()=>'Notification' in window?Notification.permission:'unsupported'
-// The backup when push is unavailable. Shows only when the visitor is not already looking at Forno.
+// The backup when push is unavailable. Skipped for a customer who is already looking at Forno.
 async function notify(title,body,tag,stay,open){
- if(pushed||alertState()!=='granted'||(!document.hidden&&document.hasFocus()))return
+ if(pushed||alertState()!=='granted'||(!stay&&!document.hidden&&document.hasFocus()))return
  const options={body,tag,renotify:true,requireInteraction:stay,data:{role:stay?'admin':'user'}}
  try{
    const note=new Notification(title,options)
