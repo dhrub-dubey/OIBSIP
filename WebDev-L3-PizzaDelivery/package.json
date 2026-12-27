@@ -1,0 +1,26 @@
+{
+  "name": "forno-pizza",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "vite build frontend",
+    "start": "node --env-file-if-exists=.env backend/server.cjs",
+    "demo": "npm run build && node backend/server.cjs --demo",
+    "test": "node --test backend/test.cjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "mongodb": "^6.15.0",
+    "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^8.0.0",
+    "lucide-react": "^0.468.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  }
+}
