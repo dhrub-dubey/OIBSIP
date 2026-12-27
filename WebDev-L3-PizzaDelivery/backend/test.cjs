@@ -93,3 +93,66 @@ test('Supabase customers use verified IDs and cannot access kitchen routes',asyn
   assert.equal((await call('customer/orders','first')).length,1)
   assert.equal((await call('customer/orders','second')).length,0)
 })
+
+test('kitchen team logins, live updates and permissions',async t=>{
+  const {server}=await start(true,0)
+  t.after(()=>server.close())
+  await once(server,'listening')
+  const base='http://127.0.0.1:'+server.address().port+'/api/'
+  async function call(path,body,token='',status=200){
+    const res=await fetch(base+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      body:body&&JSON.stringify(body),signal:AbortSignal.timeout(4000)})
+    const data=await res.json()
+    assert.equal(res.status,status,path+' '+JSON.stringify(data))
+    return data
+  }
+  const user={email:'customer@example.test',password:'Hello12345'}
+  await call('auth/verify',{code:(await call('auth/register',user)).link.split('=')[1]})
+  const customer=(await call('auth/login',user)).token
+  const owner=(await call('auth/admin',{email:'admin@forno.test',password:'FornoDemo123!'})).token
+  await call('admin/team',{email:'x@example.test'},'',403)
+  await call('admin/team',{email:'x@example.test'},customer,403)
+  await call('admin/team',{email:'not-an-email'},owner,400)
+  await call('admin/team',{email:'ADMIN@forno.test'},owner,400)
+  const {password}=await call('admin/team',{email:'Cook@example.test'},owner)
+  assert.match(password,/^(\w{4}-){3}\w{4}$/)
+  await call('admin/team',{email:'cook@example.test'},owner,429)
+  await call('auth/admin',{email:'cook@example.test',password:'wrong-password'},'',401)
+  const cook=(await call('auth/admin',{email:'cook@example.test',password})).token
+  await call('admin/orders',null,cook)
+  await call('customer/orders',null,cook,401)
+  await call('admin/team',{email:'waiter@example.test'},cook)
+  const team=await call('admin/team',null,cook)
+  assert.equal(team.owner,false)
+  assert.deepEqual(team.members.map(m=>m.by),[undefined,'admin@forno.test','cook@example.test'])
+  assert.ok(!JSON.stringify(team).includes('password'))
+  await call('admin/team/remove',{email:'waiter@example.test'},cook,403)
+
+  const stop=new AbortController()
+  t.after(()=>stop.abort())
+  const open=async(role,token)=>{
+    const res=await fetch(base+role+'/live',{headers:{Authorization:'Bearer '+token},signal:stop.signal})
+    assert.equal(res.status,200)
+    const reader=res.body.getReader()
+    const next=async()=>new TextDecoder().decode((await reader.read()).value)
+    assert.match(await next(),/changed/)
+    return next
+  }
+  assert.equal((await fetch(base+'customer/live')).status,401)
+  assert.equal((await fetch(base+'admin/live',{headers:{Authorization:'Bearer '+customer}})).status,403)
+  const kitchenNext=await open('admin',cook),customerNext=await open('customer',customer)
+  const order=await call('customer/order',{picks:recipes[0].picks,address:'Demo street, Kolkata'},customer)
+  await call('customer/confirm/'+order._id,{success:true},customer)
+  assert.match(await kitchenNext(),/changed/)
+  assert.match(await customerNext(),/changed/)
+  await call('admin/status/'+order._id,{stage:1},cook)
+  assert.match(await customerNext(),/changed/)
+  assert.equal((await call('customer/orders',null,customer))[0].stage,1)
+
+  await call('admin/team/remove',{email:'cook@example.test'},owner)
+  await call('admin/orders',null,cook,403)
+  await call('auth/admin',{email:'cook@example.test',password},'',401)
+  const again=await call('admin/team',{email:'cook@example.test'},owner)
+  await call('admin/orders',null,cook,403)
+  await call('auth/admin',{email:'cook@example.test',password:again.password})
+})

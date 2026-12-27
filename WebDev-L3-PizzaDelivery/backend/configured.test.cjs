@@ -62,7 +62,20 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   assert.equal(captures,1)
   await confirm(pay('pay_good'))
 
-  const alerts=()=>mails.filter(m=>m.subject.includes('Low inventory'))
+  const about=text=>mails.filter(m=>m.subject.includes(text))
+  assert.equal(about('New order').length,1)
+  assert.equal(about('New order')[0].to,'kitchen@example.test')
+  mailDown=true
+  await call('admin/team',{email:'cook@example.test'},admin,502)
+  mailDown=false
+  assert.equal((await call('admin/team',null,admin)).members.length,1)
+  const added=await call('admin/team',{email:'cook@example.test'},admin)
+  assert.equal(added.password,undefined)
+  const [login]=about('kitchen login')
+  assert.equal(login.to,'cook@example.test')
+  await call('auth/admin',{email:'cook@example.test',password:login.text.match(/Password: (.+)/)[1]})
+
+  const alerts=()=>about('Low inventory').filter(m=>m.to==='kitchen@example.test')
   await tick()
   assert.equal(alerts().length,0)
   await call('admin/stock',{id:0,value:19},admin)
@@ -72,7 +85,7 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   await tick()
   await tick()
   assert.equal(alerts().length,1)
-  assert.equal(alerts()[0].to,'kitchen@example.test')
+  assert.equal(about('Low inventory').filter(m=>m.to==='cook@example.test').length,1)
   assert.match(alerts()[0].text,/Classic hand-tossed — 19/)
   assert.equal(alerts()[0].subject,'Forno | Low inventory: Classic hand-tossed (19 left)')
   const {html}=alerts()[0]

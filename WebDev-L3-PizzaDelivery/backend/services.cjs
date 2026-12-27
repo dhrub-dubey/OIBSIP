@@ -71,4 +71,6 @@ function services(demo){
       return pay.status==='captured'
     }}
 }
-module.exports={services,hash,matches,digest,token}
+// Readable random password without look-alike characters.
+const password=()=>Array.from({length:4},()=>Array.from({length:4},()=>'abcdefghjkmnpqrstuvwxyz23456789'[crypto.randomInt(31)]).join('')).join('-')
+module.exports={password,services,hash,matches,digest,token}

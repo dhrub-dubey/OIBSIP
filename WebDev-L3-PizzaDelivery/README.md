@@ -21,7 +21,7 @@ Open http://localhost:3000 and keep the terminal running. Stop with Ctrl+C. The 
 1. Choose Sign in → Register. Use a sample address and a password with 8+ characters and a digit. Open the demo email link, verify and sign in.
 2. Customise a favourite or start from scratch. Pick one of five bases, one of five sauces, cheese and any vegetables. Review the price, enter a sample delivery address and simulate success.
 3. In a private window, open the same site. Choose Kitchen sign in in the footer. Local demo only — admin@forno.test / FornoDemo123!
-4. Advance the order twice. The customer's My orders page polls every five seconds. Inventory shows the reserved quantities. Set stock below the threshold and check the server terminal after a minute.
+4. Advance the order twice. The customer's page updates without a refresh. Inventory shows the reserved quantities. Set stock below the threshold and check the server terminal after a minute.
 5. Sign out to test Forgot password. Resetting the password invalidates previous customer sessions.
 
 ## Run with persistent local MongoDB
@@ -78,7 +78,9 @@ render.yaml in the repository root describes one free web service that serves th
 - backend/menu.cjs defines six recipes and validates ingredient combinations. The server recalculates totals and limits each order to one pizza.
 - backend/server.cjs handles access controls, order transitions, inventory and the one-minute stock check. Each ingredient is reserved once at checkout. Retrying the same pizza reuses the open reservation and Razorpay order and restarts its 15-minute window. Abandoned reservations return to stock after 15 minutes on the next scheduled check. Paid orders retain that deduction.
 - backend/services.cjs handles scrypt password storage, JWT sessions, email and Razorpay test requests. Account links expire in 30 minutes.
-- backend/alert.cjs builds the low inventory email, with the full stock table and the low ingredients highlighted.
+- backend/emails.cjs builds the kitchen emails: low inventory with the full stock table, new paid orders, and logins for new team members.
+- The kitchen owner's login comes from ADMIN_EMAIL and ADMIN_PASSWORD. Anyone signed in to the kitchen can add team members on the Team page. Forno emails each one a generated password and stores only its hash. Members get the same stock and order emails. Only the owner can remove members, and removal takes effect at once.
+- Order and stock changes reach open pages at once over a streaming connection. Pages also check every five seconds as a backup.
 - backend/store.cjs provides a transactional MongoDB store and a separate in-memory demo store.
 - backend/test.cjs exercises the demo API including duplicate confirmation, access controls, stock exhaustion, status updates and password resets.
 

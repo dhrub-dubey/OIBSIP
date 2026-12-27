@@ -9,6 +9,7 @@ async function connect(demo){
         const result=await fn({
           get:(table,id)=>copy.get(table+':'+id),
           put:(table,row)=>copy.set(table+':'+row._id,row),
+          remove:(table,id)=>copy.delete(table+':'+id),
           list:(table,filter={})=>[...copy].filter(([key,row])=>key.startsWith(table+':')&&
             Object.entries(filter).every(([k,v])=>row[k]===v)).map(([,row])=>row)
         })
@@ -27,6 +28,7 @@ async function connect(demo){
   const run=fn=>client.withSession(session=>session.withTransaction(()=>fn({
     get:(table,id)=>db.collection(table).findOne({_id:id},{session}),
     put:(table,row)=>db.collection(table).replaceOne({_id:row._id},row,{session,upsert:true}),
+    remove:(table,id)=>db.collection(table).deleteOne({_id:id},{session}),
     list:(table,filter={})=>db.collection(table).find(filter,{session}).toArray()
   })))
   run.close=()=>client.close()

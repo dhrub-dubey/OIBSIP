@@ -1,8 +1,8 @@
 const express=require('express')
 const path=require('node:path')
 const {items,recipes,quote,stages}=require('./menu.cjs')
-const lowStock=require('./alert.cjs')
-const {services,hash,matches,digest,token}=require('./services.cjs')
+const {lowStock,newOrder,welcome}=require('./emails.cjs')
+const {services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
 const connect=require('./store.cjs')
 function ensure(condition,message,status=400){
   if(!condition) throw Object.assign(Error(message),{http:status})
@@ -30,7 +30,12 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     res.set('Cache-Control','no-store')
     const bearer=req.headers.authorization?.replace(/^Bearer /,'')
     const claims=svc.read(bearer)
-    if(claims?.role==='admin'&&claims.email===svc.admin)req.user=claims
+    const path=req.path.toLowerCase()
+    if(claims?.role==='admin'){
+      // Team members are checked on every kitchen request, so removing one takes effect at once.
+      const member=claims.member&&path.startsWith('/admin/')?await db(t=>t.get('staff',claims.email)):null
+      if(claims.member?member?.version===claims.member:claims.email===svc.admin)req.user=claims
+    }
     else if(auth&&bearer&&req.path.toLowerCase().startsWith('/customer/')){
       const {data,error}=await auth.getUser(bearer)
       const user=data?.user
@@ -93,13 +98,14 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
     if(action==='login'||action==='admin'){
       const admin=action==='admin'
-      const u=admin?null:await db(t=>t.get('users',email))
-      ensure(typeof password==='string'&&password.length<=128&&(admin?
-        email===svc.admin&&password===svc.adminPassword:
+      const owner=admin&&email===svc.admin
+      const u=owner?null:await db(t=>t.get(admin?'staff':'users',email))
+      ensure(typeof password==='string'&&password.length<=128&&(owner?
+        password===svc.adminPassword:
         u&&await matches(password,u.password)),'Incorrect email or password',401)
       ensure(admin||u.verified,'Check your verification email first')
       const role=admin?'admin':'user'
-      return res.json({email,role,token:svc.sign({email,role,version:u?.version})})
+      return res.json({email,role,token:svc.sign({email,role,...(admin?{member:u?.version}:{version:u.version})})})
     }
     ensure(['register','forgot'].includes(action),'Unknown request')
     const key=token()
@@ -118,6 +124,57 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     const link=svc.url+'/#'+kind+'='+key
     if(send)await svc.mail(email,kind==='reset'?'Reset your Forno password':'Verify your Forno email','Open within 30 minutes: '+link)
     res.json({message:'If your account is eligible, we’ll email you a link. Check your inbox and your Spam or Junk folder.',link:demo&&send?link:undefined})
+  })
+  // Open connections that are told when something changes. They carry no data, so pages fetch what they may see.
+  const live=new Set()
+  const announce=owner=>{for(const c of live)if(c.admin||c.owner===owner)c.res.write('data: changed\n\n')}
+  app.get(['/api/customer/live','/api/admin/live'],(req,res)=>{
+    res.set({'Content-Type':'text/event-stream','Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no'})
+    res.write('data: changed\n\n')
+    const client={res,admin:req.user.role==='admin',owner:req.user.subject||req.user.email}
+    const beat=setInterval(()=>res.write(': open\n\n'),25000)
+    live.add(client)
+    res.on('close',()=>{clearInterval(beat);live.delete(client)})
+  })
+  // The owner's mail must arrive. A team member's failed address is only logged.
+  async function mailTeam({subject,text,html}){
+    await svc.mail(svc.admin,subject,text,html)
+    const staff=await db(t=>t.list('staff'))
+    const sent=await Promise.allSettled(staff.map(m=>svc.mail(m._id,subject,text,html)))
+    for(const r of sent)if(r.status==='rejected')console.error('Team email failed:',r.reason.message)
+  }
+  const isOwner=req=>!req.user.member
+  const inviting=new Set()
+  app.get('/api/admin/team',async(req,res)=>{
+    const staff=await db(t=>t.list('staff'))
+    res.json({owner:isOwner(req),members:[{email:svc.admin,owner:true},
+      ...staff.sort((a,b)=>a.created-b.created).map(m=>({email:m._id,by:m.by}))]})
+  })
+  // Adds a member, or sends an existing one a new password. The password is only ever sent to that person.
+  app.post('/api/admin/team',async(req,res)=>{
+    const email=String(req.body?.email||'').trim().toLowerCase()
+    ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
+    ensure(email!==svc.admin,'The owner already has access')
+    ensure(!inviting.has(email),'Already sending. Wait a moment.',409)
+    inviting.add(email)
+    try{
+      const staff=await db(t=>t.list('staff'))
+      const old=staff.find(m=>m._id===email)
+      ensure(old||staff.length<20,'The team is full. Ask the owner to remove someone first.',409)
+      ensure(!old||Date.now()-old.sent>60000,'Wait a minute before sending another password.',429)
+      const password=newPassword()
+      const {subject,text,html}=welcome(email,password,req.user.email,svc.url)
+      const row={_id:email,password:await hash(password),version:token().slice(0,16),by:old?.by||req.user.email,created:old?.created||Date.now(),sent:Date.now()}
+      try{await svc.mail(email,subject,text,html)}
+      catch(e){console.error('Login email failed:',e.message);ensure(false,'The email could not be sent, so nothing was changed. Try again.',502)}
+      await db(t=>t.put('staff',row))
+      res.json({message:'Login sent to '+email+'. Ask them to check Spam too.',password:demo?password:undefined})
+    }finally{inviting.delete(email)}
+  })
+  app.post('/api/admin/team/remove',async(req,res)=>{
+    ensure(isOwner(req),'Only the owner can remove members',403)
+    await db(t=>t.remove('staff',String(req.body?.email||'')))
+    res.json({ok:true})
   })
   app.get('/api/customer/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{owner:req.user.subject||req.user.email,state:'paid'}))))
   app.get('/api/admin/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{state:'paid'}))))
@@ -161,22 +218,31 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     if(order.state==='paid')return res.json(order)
     ensure(order.state==='pending','Reservation expired',409)
     ensure(await svc.check(order,req.body),'Payment not confirmed. Check payment status before retrying.',409)
-    res.json(await db(async t=>{
+    let first=false
+    const paid=await db(async t=>{
       const row=await t.get('orders',order._id)
+      first=row.state!=='paid'
       ensure(row.state!=='expired','Reservation expired. Contact support with payment ID.',409)
       row.state='paid'
       row.payment=demo?'demo':req.body.razorpay_payment_id
       await t.put('orders',row)
       return row
-    }))
+    })
+    res.json(paid)
+    if(first){
+      announce(paid.owner)
+      mailTeam(newOrder(paid,svc.url)).catch(e=>console.error('Order email failed:',e.message))
+    }
   })
   app.post('/api/admin/status/:id',async(req,res)=>{
-    await db(async t=>{
+    const owner=await db(async t=>{
       const row=await t.get('orders',req.params.id)
       ensure(row?.state==='paid'&&req.body.stage===row.stage+1&&stages[req.body.stage],'Refresh the order list',409)
       row.stage++
       await t.put('orders',row)
+      return row.owner
     })
+    announce(owner)
     res.json({ok:true})
   })
   app.post('/api/admin/stock',async(req,res)=>{
@@ -192,6 +258,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       }
       await t.put('stock',stock)
     })
+    announce()
     res.json({ok:true})
   })
   async function tick(){
@@ -211,8 +278,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       return {low:fresh,stock}
     })
     if(low.length)try{
-      const {subject,text,html}=lowStock(current,low,svc.url)
-      await svc.mail(svc.admin,subject,text,html)
+      await mailTeam(lowStock(current,low,svc.url))
     }catch(e){
       await db(async t=>{
         const stock=await t.get('stock','menu')

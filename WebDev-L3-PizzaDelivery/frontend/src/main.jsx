@@ -1,4 +1,4 @@
-import React,{useState,useEffect} from 'react'
+import React,{useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Pizza as Logo, ShoppingBag, UserRound, ArrowRight, Plus, Check, ArrowLeft, Menu as Bars} from 'lucide-react'
 import Pizza,{LivePizza,Swatch} from './Pizza'
@@ -19,10 +19,32 @@ const saved=()=>JSON.parse(sessionStorage.getItem('forno')||'null')
 const money=n=>'₹'+n
 const groups=['Base','Sauce','Cheese','Vegetables']
 const blank=[0,5,10]
-async function api(path,body){
+const nameOf=(recipes,ids)=>recipes.find(r=>r.picks.join()===ids.join())?.title||'Custom pizza'
+async function bearer(){
  const session=saved()
- const jwt=customer&&session?.role==='user'?(await customer.auth.getSession()).data.session?.access_token:session?.token
- const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(jwt||'')},body:body&&JSON.stringify(body)})
+ return 'Bearer '+((customer&&session?.role==='user'?(await customer.auth.getSession()).data.session?.access_token:session?.token)||'')
+}
+// Keeps one connection open. The server uses it to say when orders or stock change.
+function listen(role,onChange){
+ const stop=new AbortController()
+ ;(async()=>{
+   while(!stop.signal.aborted){
+     try{
+       const res=await fetch('/api/'+role+'/live',{headers:{Authorization:await bearer()},signal:stop.signal})
+       const reader=res.ok&&res.body.getReader()
+       while(reader){
+         const {done,value}=await reader.read()
+         if(done)break
+         if(new TextDecoder().decode(value).includes('changed'))onChange()
+       }
+     }catch{}
+     await new Promise(r=>setTimeout(r,4000))
+   }
+ })()
+ return ()=>stop.abort()
+}
+async function api(path,body){
+ const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:await bearer()},body:body&&JSON.stringify(body)})
  const data=await response.json()
  if(!response.ok)throw Error(data.error||'Request failed')
  return data
@@ -80,6 +102,8 @@ function App(){
  const [pending,setPending]=useState(false),[link,setLink]=useState('')
  const [address,setAddress]=useState(''),[nav,setNav]=useState(false)
  const [held,setHeld]=useState('')
+ const [team,setTeam]=useState(null),[toast,setToast]=useState('')
+ const reload=useRef(()=>{}),seen=useRef({})
  const admin=session?.role==='admin'
  const go=target=>{setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
  const showMenu=()=>{
@@ -94,25 +118,45 @@ function App(){
  }
  useEffect(()=>{
    let active=true
-   const refresh=async()=>{
+   const refresh=async all=>{
      try{
       const m=await api('menu')
       if(active)setMenu(m)
-      if(session&&page==='orders'){
-       const result=await api((admin?'admin':'customer')+'/orders')
-       if(active)setOrders(result.sort((a,b)=>b.created-a.created))
+      if(session&&(all||page==='orders')){
+       const result=await api((admin?'admin':'customer')+'/orders').catch(e=>{if(page==='orders')throw e})
+       if(active&&result)track(result,m)
       }
+      if(admin&&page==='team'){const t=await api('admin/team');if(active)setTeam(t)}
      }catch(e){if(active)setError(e.message)}
    }
-   refresh()
+   reload.current=()=>refresh(true)
+   refresh(true)
+   // The open connection is instant. This is the backup if it drops.
    const id=setInterval(refresh,5000)
-   return ()=>{active=false;clearInterval(id)}
+   const back=()=>{if(document.visibilityState==='visible')refresh(true)}
+   document.addEventListener('visibilitychange',back)
+   return ()=>{active=false;clearInterval(id);document.removeEventListener('visibilitychange',back)}
  },[page,session])
+ useEffect(()=>session?listen(admin?'admin':'customer',()=>reload.current()):undefined,[session])
+ useEffect(()=>{
+   if(!toast)return
+   const id=setTimeout(()=>setToast(''),9000)
+   return ()=>clearTimeout(id)
+ },[toast])
+ // Compares with the last list to announce new orders to the kitchen and progress to the customer.
+ function track(list,{recipes,stages}){
+   const who=session.role+session.email
+   const old=seen.current.who===who?seen.current.stage:null
+   seen.current={who,stage:Object.fromEntries(list.map(o=>[o._id,o.stage]))}
+   setOrders(list.sort((a,b)=>b.created-a.created))
+   const hit=old&&list.find(o=>admin?!(o._id in old):o._id in old&&old[o._id]!==o.stage)
+   if(hit)setToast(admin?'New order: '+nameOf(recipes,hit.picks)+' · '+money(hit.total):'Your '+nameOf(recipes,hit.picks)+' is now: '+stages[hit.stage])
+ }
  if(!menu)return <main className="wrap plain">{error||'Warming the oven…'}</main>
  const {items,counts,recipes,stages,demo}=menu
  const cost=ids=>ids.reduce((sum,i)=>sum+items[i].price,0)
  const describe=ids=>ids.map(i=>items[i].name).join(' · ')
- const title=ids=>recipes.find(r=>r.picks.join()===ids.join())?.title||'Custom pizza'
+ const title=ids=>nameOf(recipes,ids)
  const recipeKey=[...picks].sort((a,b)=>a-b).join()
  // Stock already reserved by this customer must not block their own retry.
  const soldOut=held===recipeKey?[]:picks.filter(i=>!counts[i])
@@ -138,7 +182,7 @@ function App(){
      if(error){setError(error.message);return}
    }
    sessionStorage.removeItem('forno-draft')
-   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setAddress('');setHeld('');setPending(false);go('menu')
+   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setTeam(null);setToast('');setAddress('');setHeld('');setPending(false);go('menu')
  }
  function auth(e){
    e.preventDefault()
@@ -179,6 +223,19 @@ function App(){
      setHeld('');setOrders([result]);go('orders')
    })
  }
+ const invite=email=>run(async()=>{
+   const {message,password}=await api('admin/team',{email})
+   setTeam(await api('admin/team'));setNotice(message+(password?' Demo password: '+password:''))
+ })
+ const addMember=e=>{
+   e.preventDefault()
+   const form=e.currentTarget
+   invite(new FormData(form).get('email')).then(()=>form.reset())
+ }
+ const removeMember=email=>{
+   if(confirm('Remove '+email+' from the kitchen team? They lose access straight away.'))
+     run(async()=>{await api('admin/team/remove',{email});setTeam(await api('admin/team'));setNotice(email+' was removed')})
+ }
  const editStock=(e,id)=>{
    e.preventDefault()
    const value=Number(new FormData(e.currentTarget).get('value'))
@@ -196,10 +253,12 @@ function App(){
     <button onClick={showMenu}>Menu</button>
     {admin?<button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory</button>:<button aria-current={['build','summary'].includes(page)?'page':undefined} onClick={()=>build()}>Build your own</button>}
     {session&&<button aria-current={page==='orders'?'page':undefined} onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
+    {admin&&<button aria-current={page==='team'?'page':undefined} onClick={()=>go('team')}>Team</button>}
    </nav>
    <button className="outline" onClick={session?logout:()=>go('login')}><UserRound size={17}/>{session?'Sign out':'Sign in'}</button>
    <button className="mobile" aria-label="Toggle menu" aria-expanded={nav} onClick={()=>setNav(!nav)}><Bars/></button>
  </div></header>
+ {toast&&<button className="toast" role="status" onClick={()=>{setToast('');go('orders')}}><ShoppingBag size={18}/>{toast}<ArrowRight size={16}/></button>}
  <main key={page} className={page==='menu'?'home':'wrap plain'}>
  {demo&&page!=='menu'&&<small>{config.local?'LOCAL MONGODB':'LOCAL DEMO'} · Simulated payments{!customer&&' and email'} · {config.local?'Persistent data':'Temporary data'}</small>}
  {error&&<p className="alert" role="alert">{error}</p>}
@@ -263,6 +322,15 @@ function App(){
  </section>)}</>}
  {page==='stock'&&<><h2>Inventory</h2>{stockForm('threshold',menu.threshold)}
  {groups.map(g=><section key={g} className="panel order"><h3>{g}</h3>{items.map((x,i)=>x.group===g&&<div key={i} className={counts[i]<menu.threshold?'low':''}>{stockForm(i,counts[i])}</div>)}</section>)}</>}
+ {page==='team'&&<><h2>Kitchen team</h2>
+ <form className="panel order" onSubmit={addMember}><h3>Add someone</h3>
+  <p>Forno emails them their own password. They can manage orders and stock, add others, and get stock and order emails.</p>
+  <label>Email<input name="email" type="email" required maxLength="254" placeholder="name@example.com"/></label>
+  <button className="red" disabled={busy}>{busy?'Sending…':'Send login'}</button></form>
+ {team&&<section className="panel order"><h3>Members</h3>{team.members.map(m=><div key={m.email} className="member">
+  <span>{m.email}<small>{m.owner?'Owner':'Added by '+m.by}</small></span>
+  {!m.owner&&<button disabled={busy} onClick={()=>invite(m.email)}>New password</button>}
+  {!m.owner&&team.owner&&<button disabled={busy} onClick={()=>removeMember(m.email)}>Remove</button>}</div>)}</section>}</>}
  </main>
  <footer className="wrap split"><span>Forno Pizza Kitchen · {config.local?'Local MongoDB':demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>
  </>
