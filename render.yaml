@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: forno-pizza
+    name: forno-dhrub
     runtime: node
     plan: free
+    region: singapore
     rootDir: WebDev-L3-PizzaDelivery
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
