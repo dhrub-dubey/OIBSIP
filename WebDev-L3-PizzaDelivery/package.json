@@ -6,19 +6,22 @@
     "build": "vite build frontend",
     "start": "node --env-file-if-exists=.env backend/server.cjs",
     "demo": "npm run build && node backend/server.cjs --demo",
-    "test": "node --test backend/test.cjs"
+    "test": "node --test backend/test.cjs backend/configured.test.cjs",
+    "check": "node --env-file-if-exists=.env backend/check.cjs",
+    "local": "npm run build && node --env-file-if-exists=.env backend/local.cjs"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "express": "^5.2.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "mongodb": "^6.15.0",
     "jsonwebtoken": "^9.0.2",
-    "nodemailer": "^8.0.0",
-    "lucide-react": "^0.468.0"
+    "lucide-react": "^0.468.0",
+    "mongodb": "^7.10.1",
+    "nodemailer": "^11.4.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "vite": "^6.4.3"

@@ -7,3 +7,18 @@ dist/
 *.local
 .DS_Store
 coverage/
+
+# Local helper scripts, notes and keys
+save-*.ps1
+*-Handoff.md
+*.pem
+*.key
+scratch/
+tmp/
+throwaway/
+
+# Editor and assistant settings
+.vscode/
+.idea/
+.codex/
+Thumbs.db

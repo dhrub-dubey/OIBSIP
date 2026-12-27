@@ -1,0 +1,96 @@
+// Runs the configured server with stand-ins for MongoDB, SMTP, Brevo and Razorpay.
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const crypto=require('node:crypto')
+const {once}=require('node:events')
+const connect=require('./store.cjs')
+const {recipes}=require('./menu.cjs')
+const secret='razorpay-secret'
+const mails=[],brevo=[],payments={}
+let mailDown=false,captures=0,created=0
+require.cache[require.resolve('./store.cjs')].exports=()=>connect(true)
+require('nodemailer').createTransport=()=>({sendMail:async m=>{if(mailDown)throw Error('SMTP down');mails.push(m)}})
+const realFetch=fetch
+globalThis.fetch=async(url,options={})=>{
+  const {hostname,pathname}=new URL(url)
+  const body=options.body&&JSON.parse(options.body)
+  if(hostname==='127.0.0.1')return realFetch(url,options)
+  if(hostname==='api.brevo.com'){brevo.push({body,key:options.headers['api-key']});return Response.json({})}
+  assert.equal(hostname,'api.razorpay.com')
+  if(pathname==='/v1/orders')return Response.json({id:'order_'+ ++created})
+  const [,id,capture]=pathname.match(/payments\/([^/]+)(\/capture)?$/)
+  if(capture){captures++;payments[id].status='captured'}
+  return Response.json(payments[id])
+}
+Object.assign(process.env,{MONGODB_URI:'stub',APP_URL:'http://localhost:3000',JWT_SECRET:'x'.repeat(40),ADMIN_EMAIL:'kitchen@example.test',
+  ADMIN_PASSWORD:'Kitchen-password-1',SMTP_HOST:'smtp.example.test',SMTP_USER:'u',SMTP_PASS:'p',MAIL_FROM:'Forno <sender@example.test>',
+  RAZORPAY_KEY_ID:'rzp_test_example',RAZORPAY_KEY_SECRET:secret,LOW_STOCK:'20',BREVO_API_KEY:''})
+const start=require('./server.cjs')
+const {services}=require('./services.cjs')
+const sign=(order,id)=>crypto.createHmac('sha256',secret).update(order+'|'+id).digest('hex')
+
+test('configured checkout, JWT sessions and stock alerts',async t=>{
+  const {server,tick}=await start(false,0,{supabase:{}})
+  t.after(()=>server.close())
+  await once(server,'listening')
+  async function call(path,body,token='',status=200){
+    const res=await realFetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{method:body?'POST':'GET',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)})
+    const data=await res.json()
+    assert.equal(res.status,status,path+' '+JSON.stringify(data))
+    return data
+  }
+  const user={email:'customer@example.test',password:'Hello12345'}
+  assert.equal((await call('auth/register',user)).link,undefined)
+  await call('auth/verify',{code:mails.pop().text.split('verify=')[1]})
+  const {token}=await call('auth/login',user)
+  assert.equal(token.split('.').length,3)
+  const admin=(await call('auth/admin',{email:'kitchen@example.test',password:'Kitchen-password-1'})).token
+  const request={picks:recipes[0].picks,address:'Demo street, Kolkata'}
+  const order=await call('customer/order',request,token)
+  assert.equal(order.key,'rzp_test_example')
+  assert.equal((await call('customer/order',request,token)).gateway,order.gateway)
+  const pay=(id,over)=>{payments[id]={order_id:order.gateway,amount:order.total*100,currency:'INR',status:'captured',...over}
+    return {razorpay_payment_id:id,razorpay_signature:sign(order.gateway,id)}}
+  const confirm=(body,status)=>call('customer/confirm/'+order._id,body,token,status)
+  await confirm({success:true},409)
+  await confirm({...pay('pay_forged'),razorpay_signature:'0'.repeat(64)},409)
+  await confirm(pay('pay_cheap',{amount:100}),409)
+  await confirm(pay('pay_failed',{status:'failed'}),409)
+  assert.equal((await call('admin/orders',null,admin)).length,0)
+  assert.equal((await confirm(pay('pay_good',{status:'authorized'}))).state,'paid')
+  assert.equal(captures,1)
+  await confirm(pay('pay_good'))
+
+  const alerts=()=>mails.filter(m=>m.subject.includes('Low inventory'))
+  await tick()
+  assert.equal(alerts().length,0)
+  await call('admin/stock',{id:0,value:19},admin)
+  mailDown=true
+  await assert.rejects(tick())
+  mailDown=false
+  await tick()
+  await tick()
+  assert.equal(alerts().length,1)
+  assert.equal(alerts()[0].to,'kitchen@example.test')
+  assert.match(alerts()[0].text,/Classic hand-tossed — 19/)
+  await call('admin/stock',{id:0,value:50},admin)
+  await call('admin/stock',{id:0,value:5},admin)
+  await tick()
+  assert.equal(alerts().length,2)
+
+  await call('customer/order',request,token)
+  const held=(await call('menu')).counts[5]
+  t.mock.timers.enable({apis:['Date'],now:Date.now()+16*60000})
+  await tick()
+  t.mock.timers.reset()
+  assert.equal((await call('menu')).counts[5],held+1)
+})
+
+test('mail can use Brevo when SMTP is unavailable',async()=>{
+  Object.assign(process.env,{BREVO_API_KEY:'example',SMTP_HOST:'',SMTP_USER:'',SMTP_PASS:''})
+  await services(false).mail('kitchen@example.test','Subject','Text')
+  assert.equal(brevo[0].key,'example')
+  assert.deepEqual(brevo[0].body.sender,{email:'sender@example.test',name:'Forno'})
+  assert.equal(brevo[0].body.to[0].email,'kitchen@example.test')
+})

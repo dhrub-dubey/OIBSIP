@@ -6,9 +6,15 @@ const connect=require('./store.cjs')
 function ensure(condition,message,status=400){
   if(!condition) throw Object.assign(Error(message),{http:status})
 }
-async function start(demo=false,port=Number(process.env.PORT||3000)){
+async function start(demo=false,port=Number(process.env.PORT||3000),{local=false,supabase=demo&&!local?{}:process.env}={}){
   const svc=services(demo)
-  const db=await connect(demo)
+  const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key}=supabase
+  const hosted=!!(url||key)
+  if(hosted&&(!url||!key?.startsWith('sb_publishable_')))throw Error('Set SUPABASE_URL and a Supabase publishable key')
+  const auth=hosted?require('@supabase/supabase-js').createClient(url,key,{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
+  }).auth:null
+  const db=await connect(demo&&!local)
   const app=express()
   const threshold=Number(process.env.LOW_STOCK||20)
   ensure(Number.isInteger(threshold)&&threshold>=0,'Invalid threshold')
@@ -21,20 +27,41 @@ async function start(demo=false,port=Number(process.env.PORT||3000)){
   const attempts=new Map()
   app.use('/api',async(req,res,next)=>{
     res.set('Cache-Control','no-store')
-    const claims=svc.read(req.headers.authorization?.replace(/^Bearer /,''))
+    const bearer=req.headers.authorization?.replace(/^Bearer /,'')
+    const claims=svc.read(bearer)
     if(claims?.role==='admin'&&claims.email===svc.admin)req.user=claims
-    else if(claims?.role==='user'){
+    else if(auth&&bearer&&req.path.toLowerCase().startsWith('/customer/')){
+      const {data,error}=await auth.getUser(bearer)
+      const user=data?.user
+      if(!error&&user?.email_confirmed_at&&user.email&&user.email.toLowerCase()!==svc.admin)
+        req.user={role:'user',email:user.email,subject:'supabase:'+user.id}
+    }else if(!auth&&claims?.role==='user'){
       const u=await db(t=>t.get('users',claims.email))
       if(u&&claims.version===u.version)req.user=claims
     }
-    if(req.path.startsWith('/admin/'))ensure(req.user?.role==='admin','Admin access required',403)
-    if(req.path.startsWith('/customer/'))ensure(req.user?.role==='user','Sign in as a customer',401)
-    if(req.path.startsWith('/auth/')){
+    if(req.path.toLowerCase().startsWith('/admin/'))ensure(req.user?.role==='admin','Admin access required',403)
+    if(req.path.toLowerCase().startsWith('/customer/'))ensure(req.user?.role==='user','Sign in as a customer',401)
+    if(req.path.toLowerCase().startsWith('/auth/')){
       let key=req.ip
       attempts.set(key,(attempts.get(key)||0)+1)
       ensure(attempts.get(key)<=50,'Try again in a minute',429)
     }
     next()
+  })
+  // Cache the public provider list briefly. A provider outage must not block the menu.
+  let googleCheck,refreshAt=0
+  function googleEnabled(){
+    if(supabase.SUPABASE_GOOGLE==='false')return false
+    if(Date.now()>=refreshAt){
+      refreshAt=Date.now()+30000
+      googleCheck=fetch(new URL('auth/v1/settings',url.replace(/\/?$/,'/')),{
+        headers:{apikey:key},signal:AbortSignal.timeout(3000)
+      }).then(r=>r.ok?r.json():null).then(settings=>settings?.external?.google===true).catch(()=>false)
+    }
+    return googleCheck
+  }
+  app.get('/api/config',async(req,res)=>{
+    res.json({local,supabase:auth?{url,key,google:await googleEnabled()}:null})
   })
   app.get('/api/menu',async(req,res)=>{
     const stock=await db(t=>t.get('stock','menu'))
@@ -42,6 +69,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000)){
   })
   app.post('/api/auth/:action',async(req,res)=>{
     const {action}=req.params
+    ensure(!auth||action==='admin','Use Supabase sign in',403)
     const {password='',code=''}=req.body
     const email=String(req.body.email||'').trim().toLowerCase()
     const valid=typeof password==='string'&&password.length>=8&&password.length<=128&&/\d/.test(password)
@@ -88,18 +116,34 @@ async function start(demo=false,port=Number(process.env.PORT||3000)){
     })
     const link=svc.url+'/#'+kind+'='+key
     if(send)await svc.mail(email,kind==='reset'?'Reset your Forno password':'Verify your Forno email','Open within 30 minutes: '+link)
-    res.json({message:'Check your inbox for a link if eligible.',link:demo&&send?link:undefined})
+    res.json({message:'If your account is eligible, we’ll email you a link. Check your inbox and your Spam or Junk folder.',link:demo&&send?link:undefined})
   })
-  app.get('/api/customer/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{owner:req.user.email,state:'paid'}))))
+  app.get('/api/customer/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{owner:req.user.subject||req.user.email,state:'paid'}))))
   app.get('/api/admin/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{state:'paid'}))))
   app.post('/api/customer/order',async(req,res)=>{
     const {picks,address}=req.body
     let total
     try{total=quote(picks)}catch{ensure(false,'Choose a valid recipe')}
     ensure(typeof address==='string'&&address.trim().length>=8&&address.length<=300,'Enter a complete delivery address')
-    const order={_id:token().slice(0,20),picks,address,owner:req.user.email,total,stage:0,state:'pending',created:Date.now()}
+    const owner=req.user.subject||req.user.email
+    const recipe=ids=>[...ids].sort((a,b)=>a-b).join()
+    // A retry keeps its reservation and gateway order, so stock is held once.
+    const resume=async t=>{
+      const row=(await t.list('orders',{owner,state:'pending'})).find(o=>o.total===total&&recipe(o.picks)===recipe(picks))
+      if(!row)return null
+      Object.assign(row,{address,created:Date.now()})
+      await t.put('orders',row)
+      return row
+    }
+    const reply=row=>res.json({...row,key:demo?null:process.env.RAZORPAY_KEY_ID})
+    const held=await db(resume)
+    if(held)return reply(held)
+    const order={_id:token().slice(0,20),picks,address,owner,contact:req.user.email,total,stage:0,state:'pending',created:Date.now()}
     order.gateway=await svc.create(order)
-    await db(async t=>{
+    reply(await db(async t=>{
+      // Check again in case a simultaneous request reserved this pizza first.
+      const existing=await resume(t)
+      if(existing)return existing
       const stock=await t.get('stock','menu')
       for(const id of picks){
         ensure(stock.counts[id]>0,items[id].name+' sold out',409)
@@ -107,12 +151,12 @@ async function start(demo=false,port=Number(process.env.PORT||3000)){
       }
       await t.put('stock',stock)
       await t.put('orders',order)
-    })
-    res.json({...order,key:demo?null:process.env.RAZORPAY_KEY_ID})
+      return order
+    }))
   })
   app.post('/api/customer/confirm/:id',async(req,res)=>{
     const order=await db(t=>t.get('orders',req.params.id))
-    ensure(order&&order.owner===req.user.email,'Unknown order',404)
+    ensure(order&&order.owner===(req.user.subject||req.user.email),'Unknown order',404)
     if(order.state==='paid')return res.json(order)
     ensure(order.state==='pending','Reservation expired',409)
     ensure(await svc.check(order,req.body),'Payment not confirmed. Check payment status before retrying.',409)
@@ -176,10 +220,10 @@ async function start(demo=false,port=Number(process.env.PORT||3000)){
       throw e
     }
   }
-  const timer=setInterval(()=>tick().catch(()=>console.error('Stock job failed')),60000)
+  const timer=setInterval(()=>tick().catch(e=>console.error('Stock job failed:',e.message)),60000)
   app.use((err,req,res,next)=>res.status(err.http||500).json({error:err.http?err.message:'Service unavailable. Check server configuration.'}))
   const server=app.listen(port,demo?'127.0.0.1':'0.0.0.0',()=>console.log('Forno:',svc.url,demo?'(local demo)':'(Razorpay test)'))
-  server.on('close',()=>clearInterval(timer))
+  server.on('close',()=>{clearInterval(timer);db.close?.()})
   return {server,tick}
 }
 if(require.main===module)start(process.argv.includes('--demo')).catch(e=>{console.error(e.message);process.exitCode=1})

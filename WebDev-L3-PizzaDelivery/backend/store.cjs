@@ -24,10 +24,12 @@ async function connect(demo){
   const db=client.db()
   await db.collection('orders').createIndex({owner:1,state:1})
   await db.collection('users').createIndex({link:1})
-  return fn=>client.withSession(session=>session.withTransaction(()=>fn({
+  const run=fn=>client.withSession(session=>session.withTransaction(()=>fn({
     get:(table,id)=>db.collection(table).findOne({_id:id},{session}),
     put:(table,row)=>db.collection(table).replaceOne({_id:row._id},row,{session,upsert:true}),
     list:(table,filter={})=>db.collection(table).find(filter,{session}).toArray()
   })))
+  run.close=()=>client.close()
+  return run
 }
 module.exports=connect

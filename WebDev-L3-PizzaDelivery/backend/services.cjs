@@ -11,7 +11,7 @@ async function matches(password,saved){
 }
 function services(demo){
   if(!demo){
-    for(const key of ['MONGODB_URI','APP_URL','ADMIN_EMAIL','ADMIN_PASSWORD','SMTP_HOST','SMTP_USER','SMTP_PASS','MAIL_FROM','JWT_SECRET','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET']){
+    for(const key of ['MONGODB_URI','APP_URL','ADMIN_EMAIL','ADMIN_PASSWORD',...(env.BREVO_API_KEY?[]:['SMTP_HOST','SMTP_USER','SMTP_PASS']),'MAIL_FROM','JWT_SECRET','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET']){
       if(!env[key])throw Error('Missing '+key+' in .env')
     }
     if(!env.RAZORPAY_KEY_ID.startsWith('rzp_test_')||env.JWT_SECRET.length<32||env.ADMIN_PASSWORD.length<12)
@@ -19,13 +19,19 @@ function services(demo){
   }
   const admin=demo?'admin@forno.test':env.ADMIN_EMAIL.toLowerCase()
   const url=demo?'http://localhost:'+(env.PORT||3000):env.APP_URL.replace(/\/$/,'')
-  const smtp=demo?null:require('nodemailer').createTransport({host:env.SMTP_HOST,port:Number(env.SMTP_PORT||587),
+  const smtp=demo||env.BREVO_API_KEY?null:require('nodemailer').createTransport({host:env.SMTP_HOST,port:Number(env.SMTP_PORT||587),
     secure:env.SMTP_PORT==='465',requireTLS:true,auth:{user:env.SMTP_USER,pass:env.SMTP_PASS}})
   const jwt=demo?null:require('jsonwebtoken')
   const sessions=new Map()
   async function mail(to,subject,text){
     if(demo)return console.log('[Demo mail]',to,subject,text)
-    await smtp.sendMail({from:env.MAIL_FROM,to,subject,text})
+    if(smtp)return smtp.sendMail({from:env.MAIL_FROM,to,subject,text})
+    // Some hosts block SMTP ports, so mail can also go through Brevo over HTTPS.
+    const [,name,address]=env.MAIL_FROM.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/)||[,'',env.MAIL_FROM.trim()]
+    const res=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',signal:AbortSignal.timeout(12000),
+      headers:{'Content-Type':'application/json','api-key':env.BREVO_API_KEY},
+      body:JSON.stringify({sender:{email:address,name:name||'Forno'},to:[{email:to}],subject,textContent:text})})
+    if(!res.ok)throw Error('Brevo rejected the email with status '+res.status)
   }
   async function razor(path,body){
     const res=await fetch('https://api.razorpay.com/v1/'+path,{method:body?'POST':'GET',
@@ -56,8 +62,13 @@ function services(demo){
       if(!/^pay_[a-zA-Z0-9]+$/.test(id)||!/^[a-f0-9]{64}$/.test(sig))return false
       const expected=crypto.createHmac('sha256',env.RAZORPAY_KEY_SECRET).update(order.gateway+'|'+id).digest()
       if(!crypto.timingSafeEqual(expected,Buffer.from(sig,'hex')))return false
-      const pay=await razor('payments/'+id)
-      return pay.order_id===order.gateway&&pay.amount===order.total*100&&pay.currency==='INR'&&pay.status==='captured'
+      const amount=order.total*100
+      let pay=await razor('payments/'+id)
+      if(pay.order_id!==order.gateway||pay.amount!==amount||pay.currency!=='INR')return false
+      // Capture here if the account has not already done so automatically.
+      if(pay.status==='authorized')
+        pay=await razor('payments/'+id+'/capture',{amount,currency:'INR'}).catch(()=>razor('payments/'+id))
+      return pay.status==='captured'
     }}
 }
 module.exports={services,hash,matches,digest,token}

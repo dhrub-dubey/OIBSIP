@@ -1,15 +1,28 @@
 import React,{useState,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Pizza as Logo, ShoppingBag, UserRound, ArrowRight, Plus, Check, ArrowLeft, Menu as Bars} from 'lucide-react'
-import Pizza from './Pizza'
+import Pizza,{LivePizza,Swatch} from './Pizza'
+import Story from './Story'
+import oven from './photos/oven.webp'
+import dough from './photos/dough.webp'
+import flour from './photos/flour.webp'
 import './style.css'
+import {customerAuth} from './auth'
+
+let config,customer
+const callback=new URLSearchParams(location.hash.slice(1))
+const query=new URLSearchParams(location.search)
+const failedAuth=[query,callback].find(params=>params.has('error')||params.has('error_code'))
+const recovery=callback.get('type')==='recovery'
+const saved=()=>JSON.parse(sessionStorage.getItem('forno')||'null')
 
 const money=n=>'₹'+n
 const groups=['Base','Sauce','Cheese','Vegetables']
 const blank=[0,5,10]
 async function api(path,body){
- const session=JSON.parse(sessionStorage.getItem('forno')||'null')
- const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(session?.token||'')},body:body&&JSON.stringify(body)})
+ const session=saved()
+ const jwt=customer&&session?.role==='user'?(await customer.auth.getSession()).data.session?.access_token:session?.token
+ const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(jwt||'')},body:body&&JSON.stringify(body)})
  const data=await response.json()
  if(!response.ok)throw Error(data.error||'Request failed')
  return data
@@ -26,15 +39,51 @@ async function checkout(order,email){
 }
 function App(){
  const [hash,code]=location.hash.slice(1).split('=')
- const [page,setPage]=useState(['verify','reset'].includes(hash)?hash:'menu')
- const [session,setSession]=useState(JSON.parse(sessionStorage.getItem('forno')||'null'))
+ const [page,setPage]=useState(!customer&&['verify','reset'].includes(hash)?hash:'menu')
+ const [session,setSession]=useState(saved)
  const [menu,setMenu]=useState(null),[orders,setOrders]=useState([])
  const [picks,setPicks]=useState(blank),[step,setStep]=useState(0)
+ useEffect(()=>{
+   if(!customer)return
+   if(failedAuth){
+     history.replaceState(null,'',location.pathname)
+     setPage('login')
+     setError(failedAuth.get('error_code')==='bad_oauth_state'
+       ? 'Google sign-in expired or was already used. Select Continue with Google to start again in this tab.'
+       : 'Sign-in failed or the link expired. Please try again.')
+   }
+   const {data}=customer.auth.onAuthStateChange((event,current)=>{
+     if(current){
+       const user={role:'user',email:current.user.email}
+       sessionStorage.setItem('forno',JSON.stringify(user))
+       setSession(user)
+       if(event==='PASSWORD_RECOVERY'||(recovery&&event==='INITIAL_SESSION'))go('reset')
+       else if(event==='SIGNED_IN'){
+         const draft=sessionStorage.getItem('forno-draft')
+         if(draft){
+           sessionStorage.removeItem('forno-draft')
+           const order=JSON.parse(draft)
+           setAddress(order.address);setPicks(order.picks);setStep(3);setPending(false);go('summary')
+         }else go('menu')
+       }
+     }else if(saved()?.role==='user'){
+       sessionStorage.removeItem('forno');setSession(null);setOrders([]);if(!failedAuth||event!=='INITIAL_SESSION')go('login')
+     }
+   })
+   return ()=>data.subscription.unsubscribe()
+ },[])
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
  const [pending,setPending]=useState(false),[link,setLink]=useState('')
  const [address,setAddress]=useState(''),[nav,setNav]=useState(false)
+ const [held,setHeld]=useState('')
  const admin=session?.role==='admin'
  const go=target=>{setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
+ const showMenu=()=>{
+   if(page!=='menu')go('menu')
+   setNav(false)
+   const calm=page!=='menu'||matchMedia('(prefers-reduced-motion: reduce)').matches
+   setTimeout(()=>document.getElementById('favourites')?.scrollIntoView({behavior:calm?'instant':'smooth'}),60)
+ }
  const run=async fn=>{
    setBusy(true);setError('');setNotice('')
    try{await fn()}catch(e){setError(e.message)}finally{setBusy(false)}
@@ -55,23 +104,54 @@ function App(){
    const id=setInterval(refresh,5000)
    return ()=>{active=false;clearInterval(id)}
  },[page,session])
- if(!menu)return <main>{error||'Warming the oven…'}</main>
+ if(!menu)return <main className="wrap plain">{error||'Warming the oven…'}</main>
  const {items,counts,recipes,stages,demo}=menu
  const cost=ids=>ids.reduce((sum,i)=>sum+items[i].price,0)
  const describe=ids=>ids.map(i=>items[i].name).join(' · ')
  const title=ids=>recipes.find(r=>r.picks.join()===ids.join())?.title||'Custom pizza'
+ const recipeKey=[...picks].sort((a,b)=>a-b).join()
+ // Stock already reserved by this customer must not block their own retry.
+ const soldOut=held===recipeKey?[]:picks.filter(i=>!counts[i])
  function build(ids=blank){setPicks(ids);setStep(0);go('build')}
  function select(id){
    if(step<3)setPicks(picks.map((x,i)=>i===step?id:x))
    else setPicks(picks.includes(id)?picks.filter(x=>x!==id):[...picks,id])
  }
- function logout(){
-   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setAddress('');setPending(false);go('menu')
+ async function googleLogin(){
+   if(busy)return
+   setBusy(true);setError('');setNotice('')
+   const restore=()=>setBusy(false)
+   window.addEventListener('pageshow',restore,{once:true})
+   try{await customer.submit('google',{})}
+   catch(e){
+     window.removeEventListener('pageshow',restore)
+     restore();setError(e.message)
+   }
+ }
+ async function logout(){
+   if(customer&&!admin){
+     const {error}=await customer.auth.signOut({scope:'local'})
+     if(error){setError(error.message);return}
+   }
+   sessionStorage.removeItem('forno-draft')
+   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setAddress('');setHeld('');setPending(false);go('menu')
  }
  function auth(e){
    e.preventDefault()
    const fields=Object.fromEntries(new FormData(e.currentTarget))
    run(async()=>{
+     if(customer&&page!=='admin'){
+       if(['register','reset'].includes(page)&&!/[0-9]/.test(fields.password))throw Error('Include a number in your password')
+       const result=await customer.submit(page,fields)
+       if(page==='reset'){
+         const {error}=await customer.auth.signOut()
+         if(error)throw error
+         go('login');setNotice('Password updated. Sign in again.')
+       }else if(page==='forgot'||(page==='register'&&!result.session)){
+         go('login');setNotice('If your account is eligible, we’ll email you a link. Check your inbox and your Spam or Junk folder.')
+       }
+       return
+     }
      const data=await api('auth/'+page,{...fields,code})
      history.replaceState(null,'',location.pathname)
      if(data.token){
@@ -83,12 +163,16 @@ function App(){
    })
  }
  function pay(){
-   if(!session){setPending(true);go('login');return}
+   if(!session){
+     if(customer)sessionStorage.setItem('forno-draft',JSON.stringify({picks,address}))
+     setPending(true);go('login');return}
    run(async()=>{
+     setHeld('')
      const order=await api('customer/order',{picks,address})
+     setHeld(recipeKey)
      const proof=demo?{success:true}:await checkout(order,session.email)
      const result=await api('customer/confirm/'+order._id,proof)
-     setOrders([result]);go('orders')
+     setHeld('');setOrders([result]);go('orders')
    })
  }
  const editStock=(e,id)=>{
@@ -102,42 +186,46 @@ function App(){
    <button disabled={busy}>Save</button></form>
  const authTitle={login:'Welcome back',register:'Create account',forgot:'Forgot password?',admin:'Kitchen sign in',verify:'Verify your email',reset:'New password'}
  return <>
- <header><div className="wrap bar">
-   <button className="brand" onClick={()=>go('menu')}><Logo size={36} strokeWidth={2.6}/>forno</button>
+ <header><div className="bar">
+   <button className="brand" onClick={()=>go('menu')}><Logo size={28} strokeWidth={2.4}/>forno</button>
    <nav className={nav?'open':''}>
-    <button onClick={()=>go('menu')}>Menu</button>
-    {admin?<button onClick={()=>go('stock')}>Inventory</button>:<button onClick={()=>build()}>Build your own</button>}
-    {session&&<button onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
+    <button onClick={showMenu}>Menu</button>
+    {admin?<button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory</button>:<button aria-current={['build','summary'].includes(page)?'page':undefined} onClick={()=>build()}>Build your own</button>}
+    {session&&<button aria-current={page==='orders'?'page':undefined} onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
    </nav>
    <button className="outline" onClick={session?logout:()=>go('login')}><UserRound size={17}/>{session?'Sign out':'Sign in'}</button>
-   <button className="mobile" aria-label="Toggle menu" onClick={()=>setNav(!nav)}><Bars/></button>
+   <button className="mobile" aria-label="Toggle menu" aria-expanded={nav} onClick={()=>setNav(!nav)}><Bars/></button>
  </div></header>
- <main>
- {demo&&page!=='menu'&&<small>LOCAL DEMO · Simulated payments and email · Temporary data</small>}
+ <main key={page} className={page==='menu'?'home':'wrap plain'}>
+ {demo&&page!=='menu'&&<small>{config.local?'LOCAL MONGODB':'LOCAL DEMO'} · Simulated payments{!customer&&' and email'} · {config.local?'Persistent data':'Temporary data'}</small>}
  {error&&<p className="alert" role="alert">{error}</p>}
- {notice&&<p role="status">{notice}</p>}
+ {notice&&<p className="notice" role="status">{notice}</p>}
  {page==='menu'&&<>
-  <section className="hero">
-   <div><small>FORNO PIZZA KITCHEN &nbsp; / &nbsp; KOLKATA</small>
-   <h1>Made fresh.<br/><em>Made yours.</em></h1>
-   <p>Pick your crust, sauce and toppings.<br/>We’ll take it from there.</p>
-   <button className="light" onClick={()=>admin?go('orders'):build()}>{admin?'View orders':'Build your pizza'} <ArrowRight size={19}/></button></div>
-   <Pizza picks={recipes[0].picks}/>
-  </section>
-  <div className="split"><h2>House favourites</h2><small>6 SIGNATURE PIZZAS</small></div>
-  <section className="grid">{recipes.map(r=><article key={r.title}>
+  <Story admin={admin} counts={groups.map(g=>items.filter(x=>x.group===g).length)} onBuild={()=>admin?go('orders'):build()} onMenu={showMenu}/>
+  <section className="wrap favourites" id="favourites">
+  <div className="split"><h2>House <em>favourites</em></h2><p>Six to start from. Change anything.</p></div>
+  <div className="grid">{recipes.map(r=><article key={r.title}>
    <div className="art"><Pizza picks={r.picks}/></div>
    <div className="info"><div className="split"><h3>{r.title}</h3><b>{money(cost(r.picks))}</b></div>
    <p>{describe(r.picks.slice(1))}</p>
    {!admin&&<button className="outline" onClick={()=>build(r.picks)}>Customise <Plus size={16}/></button>}</div>
-  </article>)}</section>
+  </article>)}</div>
+  </section>
+  <section className="wrap craft">
+   <figure className="tall"><img src={dough} width="900" height="1100" loading="lazy" alt="Floured hands holding a round of pizza dough"/></figure>
+   <div><h2>Dough, flour,<br/><em>fire.</em></h2><p>Good pizza is mostly patience and heat. You choose what goes on top.</p>
+   <button className="red" onClick={()=>admin?go('orders'):build()}>{admin?'View orders':'Start with the base'} <ArrowRight size={19}/></button></div>
+   <figure className="tall low-set"><img src={flour} width="900" height="1100" loading="lazy" alt="Flour being thrown over dough on a kitchen counter"/></figure>
+   <figure className="wide"><img src={oven} width="1700" height="1133" loading="lazy" alt="A margherita pizza in front of a wood fire"/></figure>
+  </section>
  </>}
  {['build','summary'].includes(page)&&<section className="builder">
-  <div className="preview"><Pizza picks={picks}/><h2>{title(picks)}</h2><p>{describe(picks)}</p></div>
+  <div className="preview"><LivePizza picks={picks} step={page==='build'?step:3}/><h2>{title(picks)}</h2><p>{describe(picks)}</p></div>
   <div className="panel">{page==='build'?<>
+   <div className="stepper">{groups.map((g,i)=><button key={g} aria-current={i===step?'step':undefined} className={i<=step?'done':''} onClick={()=>setStep(i)}>{g}</button>)}</div>
    <small>STEP {step+1} OF 4</small><h2>{['Choose a base','Choose a sauce','Pick your cheese','Add vegetables'][step]}</h2>
    {items.map((item,i)=>item.group===groups[step]&&<button key={i} aria-pressed={picks.includes(i)} disabled={!counts[i]&&!picks.includes(i)} className={'choice '+(picks.includes(i)?'active':'')} onClick={()=>select(i)}>
-    {item.name}<span>{counts[i]?money(item.price):'Sold out'}</span>{picks.includes(i)&&<Check size={17}/>}</button>)}
+    <Swatch id={i}/>{item.name}<span>{counts[i]?money(item.price):'Sold out'}</span>{picks.includes(i)&&<Check size={17}/>}</button>)}
    <div className="split actions"><button onClick={()=>step?setStep(step-1):go('menu')}><ArrowLeft size={16}/> Back</button>
    <button className="red" onClick={()=>step===3?go('summary'):setStep(step+1)}>{step===3?'Review':'Next'} · {money(cost(picks))}</button></div>
   </>:<>
@@ -145,12 +233,13 @@ function App(){
    {picks.map(i=><p key={i} className="split">{items[i].name}<b>{money(items[i].price)}</b></p>)}
    <h3 className="split">Total <span>{money(cost(picks))}</span></h3>
    <label>Delivery address<textarea maxLength="300" value={address} onChange={e=>setAddress(e.target.value)} placeholder="House, street, city and PIN"/></label>
-   {picks.some(i=>!counts[i])&&<p>Sold out — {describe(picks.filter(i=>!counts[i]))}. Edit your pizza.</p>}
-   <div className="split actions"><button onClick={()=>go('build')}>Edit</button><button className="red" disabled={busy||picks.some(i=>!counts[i])} onClick={pay}>{!session?'Sign in to order':demo?'Simulate success':'Pay via Razorpay (test)'}</button></div>
+   {soldOut.length>0&&<p>Sold out — {describe(soldOut)}. Edit your pizza.</p>}
+   <div className="split actions"><button onClick={()=>go('build')}>Edit</button><button className="red" disabled={busy||soldOut.length>0} onClick={pay}>{!session?'Sign in to order':demo?'Simulate success':'Pay via Razorpay (test)'}</button></div>
   </>}</div>
  </section>}
  {authTitle[page]&&<form key={page} className="panel signin" onSubmit={auth}>
   <h2>{authTitle[page]}</h2>
+  {config.supabase?.google&&['login','register'].includes(page)&&<button type="button" className="outline" disabled={busy} onClick={googleLogin}>Continue with Google</button>}
   {link&&<p><a href={link} onClick={e=>{e.preventDefault();location.assign(link);location.reload()}}>Open demo email link</a></p>}
   {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" required/></label>}
   {!['forgot','verify'].includes(page)&&<label>Password<input name="password" type="password" required minLength="8" maxLength="128"/></label>}
@@ -164,14 +253,19 @@ function App(){
  {orders.map(o=><section className="panel order" key={o._id}>
   <small>#{o._id.slice(-6)} · {new Date(o.created).toLocaleString()}</small>
   <h3 className="split">{title(o.picks)}<span>{money(o.total)}</span></h3>
-  <p>{describe(o.picks)}</p><p>{admin&&o.owner+' · '}{o.address}</p>
+  <p>{describe(o.picks)}</p><p>{admin&&(o.contact||o.owner)+' · '}{o.address}</p>
   <div className="steps">{stages.map((s,i)=><span key={s} className={i<=o.stage?'done':''}>{s}</span>)}</div>
   {admin&&o.stage<2&&<button disabled={busy} className="red" onClick={()=>run(async()=>{await api('admin/status/'+o._id,{stage:o.stage+1});setOrders((await api('admin/orders')).reverse())})}>Move to {stages[o.stage+1]}</button>}
  </section>)}</>}
  {page==='stock'&&<><h2>Inventory</h2>{stockForm('threshold',menu.threshold)}
  {groups.map(g=><section key={g} className="panel order"><h3>{g}</h3>{items.map((x,i)=>x.group===g&&<div key={i} className={counts[i]<menu.threshold?'low':''}>{stockForm(i,counts[i])}</div>)}</section>)}</>}
  </main>
- <footer className="wrap split"><span>Forno Pizza Kitchen · {demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>
+ <footer className="wrap split"><span>Forno Pizza Kitchen · {config.local?'Local MongoDB':demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>
  </>
 }
-createRoot(document.getElementById('root')).render(<App/>)
+const root=createRoot(document.getElementById('root'))
+api('config').then(settings=>{
+ config=settings
+ customer=customerAuth(settings.supabase)
+ root.render(<App/>)
+}).catch(()=>root.render(<main className="wrap plain">Unable to load Forno. Check the server and reload.</main>))
