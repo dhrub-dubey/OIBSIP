@@ -42,7 +42,9 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   }
   const user={email:'customer@example.test',password:'Hello12345'}
   assert.equal((await call('auth/register',user)).link,undefined)
-  await call('auth/verify',{code:mails.pop().text.split('verify=')[1]})
+  const verify=mails.pop()
+  assert.ok(verify.html.includes('Verify my email'))
+  await call('auth/verify',{code:verify.text.match(/verify=(\w+)/)[1]})
   const {token}=await call('auth/login',user)
   assert.equal(token.split('.').length,3)
   const admin=(await call('auth/admin',{email:'kitchen@example.test',password:'Kitchen-password-1'})).token
@@ -97,12 +99,28 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   await tick()
   assert.equal(alerts().length,2)
 
+  // Two quick changes make one email, without waiting for the scheduled check.
+  await call('admin/stock',{id:1,value:3},admin)
+  await call('admin/stock',{id:2,value:4},admin)
+  for(let i=0;i<60&&alerts().length<3;i++)await new Promise(r=>setTimeout(r,50))
+  assert.equal(alerts().length,3)
+  assert.match(alerts()[2].subject,/and 1 more/)
+  await tick()
+  assert.equal(alerts().length,3)
+
   await call('customer/order',request,token)
   const held=(await call('menu')).counts[5]
   t.mock.timers.enable({apis:['Date'],now:Date.now()+16*60000})
   await tick()
   t.mock.timers.reset()
   assert.equal((await call('menu')).counts[5],held+1)
+})
+
+test('Supabase email templates match the app emails',()=>{
+  for(const [name,html] of Object.entries(require('./emails.cjs').templates())){
+    assert.equal(html.split('href="{{ .ConfirmationURL }}"').length,2)
+    assert.equal(require('node:fs').readFileSync(__dirname+'/../email-templates/'+name,'utf8').replace(/\r\n/g,'\n'),html)
+  }
 })
 
 test('mail can use Brevo when SMTP is unavailable',async()=>{

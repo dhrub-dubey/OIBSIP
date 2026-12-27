@@ -1,7 +1,7 @@
 const express=require('express')
 const path=require('node:path')
 const {items,recipes,quote,stages}=require('./menu.cjs')
-const {lowStock,newOrder,welcome}=require('./emails.cjs')
+const {lowStock,newOrder,welcome,account}=require('./emails.cjs')
 const {services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
 const connect=require('./store.cjs')
 const webPush=require('./push.cjs')
@@ -124,7 +124,10 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       return true
     })
     const link=svc.url+'/#'+kind+'='+key
-    if(send)await svc.mail(email,kind==='reset'?'Reset your Forno password':'Verify your Forno email','Open within 30 minutes: '+link)
+    if(send){
+      const {subject,text,html}=account(kind,link,'This link works for 30 minutes. ')
+      await svc.mail(email,subject,text,html)
+    }
     res.json({message:'If your account is eligible, we’ll email you a link. Check your inbox and your Spam or Junk folder.',link:demo&&send?link:undefined})
   })
   // Open connections that are told when something changes. They carry no data, so pages fetch what they may see.
@@ -223,6 +226,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       await t.put('orders',order)
       return order
     }))
+    checkSoon()
   })
   app.post('/api/customer/confirm/:id',async(req,res)=>{
     const order=await db(t=>t.get('orders',req.params.id))
@@ -273,10 +277,20 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       await t.put('stock',stock)
     })
     announce()
+    checkSoon()
     res.json({ok:true})
   })
+  // Check shortly after a change. The pause puts several quick edits into one email.
+  let soon
+  function checkSoon(){
+    clearTimeout(soon)
+    soon=setTimeout(()=>checkStock().catch(e=>console.error('Stock job failed:',e.message)),1200)
+  }
   async function tick(){
     attempts.clear()
+    await checkStock()
+  }
+  async function checkStock(){
     const {low,stock:current}=await db(async t=>{
       const stock=await t.get('stock','menu')
       const pending=await t.list('orders',{state:'pending'})
@@ -305,7 +319,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   const timer=setInterval(()=>tick().catch(e=>console.error('Stock job failed:',e.message)),60000)
   app.use((err,req,res,next)=>res.status(err.http||500).json({error:err.http?err.message:'Service unavailable. Check server configuration.'}))
   const server=app.listen(port,demo?'127.0.0.1':'0.0.0.0',()=>console.log('Forno:',svc.url,demo?'(local demo)':'(Razorpay test)'))
-  server.on('close',()=>{clearInterval(timer);db.close?.()})
+  server.on('close',()=>{clearInterval(timer);clearTimeout(soon);db.close?.()})
   return {server,tick}
 }
 if(require.main===module)start(process.argv.includes('--demo')).catch(e=>{console.error(e.message);process.exitCode=1})

@@ -1,4 +1,4 @@
-// Builds the kitchen emails. Mail apps ignore stylesheets, so styles are inline and the layout uses tables.
+// Builds Forno's emails. Mail apps ignore stylesheets, so styles are inline and the layout uses tables.
 const {items,recipes}=require('./menu.cjs')
 const sans="font-family:'Segoe UI',Helvetica,Arial,sans-serif;"
 const serif="font-family:Georgia,'Times New Roman',serif;"
@@ -7,7 +7,7 @@ const safe=text=>String(text).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':
 const signIn='Sign in to the kitchen,'
 // Opens the kitchen form directly, so nobody lands on the customer one.
 const kitchen=url=>url+'/#kitchen'
-function frame({subject,title,summary,body,url,note}){
+function frame({subject,title,summary,body='',href,label='Open Forno',note}){
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="dark"><title>${safe(subject)}</title></head>
 <body bgcolor="#130d09" style="margin:0;padding:0;background:#130d09;">
 <div style="display:none;max-height:0;overflow:hidden;">${safe(summary)}</div>
@@ -16,8 +16,8 @@ function frame({subject,title,summary,body,url,note}){
 <tr><td style="${serif}font-size:26px;color:#f8eddc;padding:0 4px 22px;">forno</td></tr>
 <tr><td style="padding:0 4px 20px;"><h1 style="margin:0 0 10px;${serif}font-weight:normal;font-size:32px;line-height:1.15;color:#f8eddc;">${title[0]} <span style="color:#ff8a5c;">${title[1]}</span></h1>
 <p style="margin:0;${sans}font-size:16px;line-height:1.5;color:#c9b9a4;">${safe(summary)}</p></td></tr>
-<tr><td>${body}</td></tr>
-<tr><td style="padding:24px 4px 0;"><a href="${safe(kitchen(url))}" style="display:inline-block;padding:13px 26px;border-radius:30px;background:#cc3b20;color:#ffffff;text-decoration:none;${sans}font-size:15px;font-weight:bold;">Open Forno</a>
+${body&&`<tr><td>${body}</td></tr>`}
+<tr><td style="padding:${body?24:6}px 4px 0;"><a href="${safe(href)}" style="display:inline-block;padding:13px 26px;border-radius:30px;background:#cc3b20;color:#ffffff;text-decoration:none;${sans}font-size:15px;font-weight:bold;">${label}</a>
 <p style="margin:18px 0 0;${sans}font-size:13px;line-height:1.5;color:#c9b9a4;">${safe(note)}</p></td></tr>
 </table></td></tr></table></body></html>`
 }
@@ -46,7 +46,7 @@ function lowStock({counts,threshold},fresh,url){
   const head=(label,align)=>`<th align="${align}" style="padding:12px 16px 0;${sans}font-size:12px;font-weight:normal;color:#c9b9a4;">${label}</th>`
   const body=`<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#1f1610" style="background:#1f1610;border:1px solid #3a2c22;border-collapse:collapse;">
 <tr>${head('Ingredient','left')}${head('Units left','right')}${head('Status','right')}</tr>${table}</table>`
-  return {subject,text,html:frame({subject,title:['Time to','restock.'],summary,body,url,note:signIn+' then open Inventory to update stock.'})}
+  return {subject,text,html:frame({subject,title:['Time to','restock.'],summary,body,href:kitchen(url),note:signIn+' then open Inventory to update stock.'})}
 }
 
 function newOrder(order,url){
@@ -59,7 +59,7 @@ function newOrder(order,url){
   const body=`<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#1f1610" style="background:#1f1610;border:1px solid #3a2c22;border-collapse:collapse;">
 <tr><td style="padding:18px 16px 12px;${serif}font-size:21px;color:#ff8a5c;">${safe(name)} · ${total}</td></tr>${rows}</table>`
   return {subject,text:[summary,'',name+' — '+total,...names,'','Open orders: '+kitchen(url)].join('\n'),
-    html:frame({subject,title:['New','order.'],summary,body,url,note:signIn+' then open Orders to start it.'})}
+    html:frame({subject,title:['New','order.'],summary,body,href:kitchen(url),note:signIn+' then open Orders to start it.'})}
 }
 
 function welcome(email,password,by,url){
@@ -68,6 +68,20 @@ function welcome(email,password,by,url){
   const row=(label,value)=>`<tr><td style="padding:16px 16px 0;${sans}font-size:13px;color:#c9b9a4;">${label}</td></tr><tr><td style="padding:4px 16px 14px;font-family:Consolas,Menlo,monospace;font-size:18px;color:#f8eddc;">${safe(value)}</td></tr>`
   const body=`<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#1f1610" style="background:#1f1610;border:1px solid #3a2c22;">${row('Email',email)}${row('Password',password)}</table>`
   return {subject,text:[summary,'','Email: '+email,'Password: '+password,'','Sign in to the kitchen: '+kitchen(url),'If you did not expect this, ignore this email.'].join('\n'),
-    html:frame({subject,title:['Welcome to the','kitchen.'],summary,body,url,note:'This button opens the kitchen sign in page. If you did not expect this, ignore this email.'})}
+    html:frame({subject,title:['Welcome to the','kitchen.'],summary,body,href:kitchen(url),note:'This button opens the kitchen sign in page. If you did not expect this, ignore this email.'})}
 }
-module.exports={lowStock,newOrder,welcome}
+// Customer account emails. Supabase sends its own, from the copies in email-templates.
+function account(kind,link,expires=''){
+  const reset=kind==='reset'
+  const subject=reset?'Reset your Forno password':'Verify your Forno email'
+  const summary=reset?'We got a request to reset your password. Choose a new one below.':'Confirm your email address and you can start building your pizza.'
+  const note=expires+(reset?'If you did not ask for this, ignore this email. Your password stays the same.':'If you did not sign up for Forno, ignore this email.')
+  const label=reset?'Choose a new password':'Verify my email'
+  return {subject,text:[summary,'',label+': '+link,'',note].join('\n'),
+    html:frame({subject,title:reset?['Reset your','password.']:['Almost','ready.'],summary,href:link,label,note})}
+}
+const templates=()=>({
+  'confirm-sign-up.html':account('verify','{{ .ConfirmationURL }}').html+'\n',
+  'reset-password.html':account('reset','{{ .ConfirmationURL }}').html+'\n'
+})
+module.exports={lowStock,newOrder,welcome,account,templates}
