@@ -53,10 +53,14 @@ function App(){
        : 'Sign-in failed or the link expired. Please try again.')
    }
    const {data}=customer.auth.onAuthStateChange((event,current)=>{
+     if(!customer.isOwn(current))return
      if(current){
        const user={role:'user',email:current.user.email}
+       // Supabase repeats SIGNED_IN whenever the tab regains focus.
+       const old=saved()
+       const repeat=old?.role==='user'&&old.email===user.email
        sessionStorage.setItem('forno',JSON.stringify(user))
-       setSession(user)
+       if(!repeat)setSession(user)
        if(event==='PASSWORD_RECOVERY'||(recovery&&event==='INITIAL_SESSION'))go('reset')
        else if(event==='SIGNED_IN'){
          const draft=sessionStorage.getItem('forno-draft')
@@ -64,7 +68,7 @@ function App(){
            sessionStorage.removeItem('forno-draft')
            const order=JSON.parse(draft)
            setAddress(order.address);setPicks(order.picks);setStep(3);setPending(false);go('summary')
-         }else go('menu')
+         }else if(!repeat)go('menu')
        }
      }else if(saved()?.role==='user'){
        sessionStorage.removeItem('forno');setSession(null);setOrders([]);if(!failedAuth||event!=='INITIAL_SESSION')go('login')

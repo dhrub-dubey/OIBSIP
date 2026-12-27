@@ -1,9 +1,10 @@
 import {createClient} from '@supabase/supabase-js'
 
+const storageKey='forno-customer'
 export function customerAuth(config){
   if(!config)return null
   const {auth}=createClient(config.url,config.key,{
-    auth:{storage:sessionStorage,storageKey:'forno-customer'}
+    auth:{storage:sessionStorage,storageKey}
   })
   const redirectTo=location.origin+'/'
   async function submit(action,{email,password}){
@@ -19,5 +20,7 @@ export function customerAuth(config){
     if(result.error)throw result.error
     return result.data
   }
-  return {auth,submit}
+  // Supabase shares sign-in events between tabs, but each tab keeps its own session.
+  const isOwn=session=>JSON.parse(sessionStorage.getItem(storageKey))?.user?.id===session?.user?.id
+  return {auth,submit,isOwn}
 }
