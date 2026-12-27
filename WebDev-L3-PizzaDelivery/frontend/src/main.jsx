@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Pizza as Logo, ShoppingBag, UserRound, ArrowRight, Plus, Check, ArrowLeft, Menu as Bars} from 'lucide-react'
+import {Pizza as Logo, ShoppingBag, UserRound, ArrowRight, Plus, Check, ArrowLeft, Menu as Bars, Eye, EyeOff} from 'lucide-react'
 import Pizza,{LivePizza,Swatch} from './Pizza'
 import Story from './Story'
 import oven from './photos/oven.webp'
@@ -43,6 +43,22 @@ function listen(role,onChange){
  })()
  return ()=>stop.abort()
 }
+const alertState=()=>'Notification' in window?Notification.permission:'unsupported'
+// Shows a system notification, but only when the visitor is not already looking at Forno.
+async function notify(title,body,tag,stay,open){
+ if(alertState()!=='granted'||(!document.hidden&&document.hasFocus()))return
+ const options={body,tag,requireInteraction:stay}
+ try{
+   const note=new Notification(title,options)
+   note.onclick=()=>{window.focus();open();note.close()}
+ }catch{
+   // Android browsers refuse the constructor and need the service worker.
+   try{
+     await navigator.serviceWorker.register('/sw.js')
+     await (await navigator.serviceWorker.ready).showNotification(title,options)
+   }catch(e){console.warn('Notification failed:',e.message)}
+ }
+}
 async function api(path,body){
  const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:await bearer()},body:body&&JSON.stringify(body)})
  const data=await response.json()
@@ -59,9 +75,16 @@ async function checkout(order,email){
  })
  return new Promise((resolve,reject)=>new window.Razorpay({key:order.key,order_id:order.gateway,amount:order.total*100,currency:'INR',name:'Forno',prefill:{email},handler:resolve,modal:{ondismiss:()=>reject(Error('Checkout closed. The reservation expires after 15 minutes.'))}}).open())
 }
+function Password(){
+ const [show,setShow]=useState(false)
+ return <label>Password<span className="secret">
+  <input name="password" aria-label="Password" type={show?'text':'password'} autoCapitalize="none" autoCorrect="off" spellCheck="false" required minLength="8" maxLength="128"/>
+  <button type="button" aria-label={show?'Hide password':'Show password'} onClick={()=>setShow(!show)}>{show?<EyeOff size={20}/>:<Eye size={20}/>}</button>
+ </span></label>
+}
 function App(){
  const [hash,code]=location.hash.slice(1).split('=')
- const [page,setPage]=useState(!customer&&['verify','reset'].includes(hash)?hash:'menu')
+ const [page,setPage]=useState(!customer&&['verify','reset'].includes(hash)?hash:hash!=='kitchen'?'menu':saved()?.role==='admin'?'orders':'admin')
  const [session,setSession]=useState(saved)
  const [menu,setMenu]=useState(null),[orders,setOrders]=useState([])
  const [picks,setPicks]=useState(blank),[step,setStep]=useState(0)
@@ -103,6 +126,7 @@ function App(){
  const [address,setAddress]=useState(''),[nav,setNav]=useState(false)
  const [held,setHeld]=useState('')
  const [team,setTeam]=useState(null),[toast,setToast]=useState('')
+ const [alerts,setAlerts]=useState(alertState)
  const reload=useRef(()=>{}),seen=useRef({})
  const admin=session?.role==='admin'
  const go=target=>{setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
@@ -119,6 +143,7 @@ function App(){
  useEffect(()=>{
    let active=true
    const refresh=async all=>{
+     setAlerts(alertState())
      try{
       const m=await api('menu')
       if(active)setMenu(m)
@@ -140,17 +165,37 @@ function App(){
  useEffect(()=>session?listen(admin?'admin':'customer',()=>reload.current()):undefined,[session])
  useEffect(()=>{
    if(!toast)return
-   const id=setTimeout(()=>setToast(''),9000)
-   return ()=>clearTimeout(id)
+   // Wait for the visitor to come back before the countdown starts.
+   let id
+   const count=()=>{clearTimeout(id);if(!document.hidden)id=setTimeout(()=>setToast(''),9000)}
+   count()
+   document.addEventListener('visibilitychange',count)
+   return ()=>{clearTimeout(id);document.removeEventListener('visibilitychange',count)}
  },[toast])
+ useEffect(()=>{
+   const tapped=e=>{if(e.data==='orders')go('orders')}
+   navigator.serviceWorker?.addEventListener('message',tapped)
+   return ()=>navigator.serviceWorker?.removeEventListener('message',tapped)
+ },[])
+ async function allowAlerts(){
+   const answer=await Notification.requestPermission()
+   setAlerts(answer)
+   if(answer==='granted')setNotice('Notifications are on. Keep Forno open in a tab and we’ll tell you when something changes.')
+ }
  // Compares with the last list to announce new orders to the kitchen and progress to the customer.
  function track(list,{recipes,stages}){
    const who=session.role+session.email
    const old=seen.current.who===who?seen.current.stage:null
-   seen.current={who,stage:Object.fromEntries(list.map(o=>[o._id,o.stage]))}
+   // A late reply must not move an order back and announce it twice.
+   seen.current={who,stage:{...old,...Object.fromEntries(list.map(o=>[o._id,Math.max(o.stage,old?.[o._id]??0)]))}}
    setOrders(list.sort((a,b)=>b.created-a.created))
-   const hit=old&&list.find(o=>admin?!(o._id in old):o._id in old&&old[o._id]!==o.stage)
-   if(hit)setToast(admin?'New order: '+nameOf(recipes,hit.picks)+' · '+money(hit.total):'Your '+nameOf(recipes,hit.picks)+' is now: '+stages[hit.stage])
+   if(!old)return
+   for(const o of list.filter(o=>admin?!(o._id in old):o.stage>old[o._id])){
+     const name=nameOf(recipes,o.picks)
+     const text=admin?'New order: '+name+' · '+money(o.total):'Your '+name+' is now: '+stages[o.stage]
+     setToast(text)
+     notify(admin?'New order':'Order update',admin?name+' · '+money(o.total):text,'forno-'+(admin?'new-':'')+o._id,admin,()=>go('orders'))
+   }
  }
  if(!menu)return <main className="wrap plain">{error||'Warming the oven…'}</main>
  const {items,counts,recipes,stages,demo}=menu
@@ -305,13 +350,16 @@ function App(){
   {config.supabase?.google&&['login','register'].includes(page)&&<button type="button" className="outline" disabled={busy} onClick={googleLogin}>Continue with Google</button>}
   {link&&<p><a href={link} onClick={e=>{e.preventDefault();location.assign(link);location.reload()}}>Open demo email link</a></p>}
   {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" required/></label>}
-  {!['forgot','verify'].includes(page)&&<label>Password<input name="password" type="password" required minLength="8" maxLength="128"/></label>}
+  {!['forgot','verify'].includes(page)&&<Password/>}
   {['reset','register'].includes(page)&&<p>Use at least 8 characters including a number.</p>}
   {page==='admin'&&demo&&<p>Demo login · admin@forno.test / FornoDemo123!</p>}
   <button disabled={busy} className="red">{{login:'Sign in',admin:'Sign in',forgot:'Send reset link',register:'Register',verify:'Verify email',reset:'Save password'}[page]}</button>
   {page==='login'?<div className="split"><button type="button" onClick={()=>go('register')}>Register</button><button type="button" onClick={()=>go('forgot')}>Forgot password?</button></div>:<button type="button" onClick={()=>go('login')}>Customer sign in</button>}
+  {page==='login'&&<p className="staff">Got a kitchen login by email? <button type="button" onClick={()=>go('admin')}>Kitchen sign in</button></p>}
  </form>}
  {page==='orders'&&<><h2>{admin?'Kitchen orders':'My orders'}</h2>
+ {alerts==='default'&&<section className="panel order alerts"><p>{admin?'Hear about new orders':'Hear when your pizza moves along'}, even while you’re on another tab.</p><button className="outline" onClick={allowAlerts}>Turn on notifications</button></section>}
+ {alerts==='denied'&&<p>Notifications are blocked. To allow them, use the icon beside the web address.</p>}
  {!orders.length&&<p>No orders yet.</p>}
  {orders.map(o=><section className="panel order" key={o._id}>
   <small>#{o._id.slice(-6)} · {new Date(o.created).toLocaleString()}</small>

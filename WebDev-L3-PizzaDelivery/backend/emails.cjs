@@ -4,7 +4,9 @@ const sans="font-family:'Segoe UI',Helvetica,Arial,sans-serif;"
 const serif="font-family:Georgia,'Times New Roman',serif;"
 const safe=text=>String(text).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c])
 
-const signIn='Use Kitchen sign in at the bottom of the page,'
+const signIn='Sign in to the kitchen,'
+// Opens the kitchen form directly, so nobody lands on the customer one.
+const kitchen=url=>url+'/#kitchen'
 function frame({subject,title,summary,body,url,note}){
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="dark"><title>${safe(subject)}</title></head>
 <body bgcolor="#130d09" style="margin:0;padding:0;background:#130d09;">
@@ -15,7 +17,7 @@ function frame({subject,title,summary,body,url,note}){
 <tr><td style="padding:0 4px 20px;"><h1 style="margin:0 0 10px;${serif}font-weight:normal;font-size:32px;line-height:1.15;color:#f8eddc;">${title[0]} <span style="color:#ff8a5c;">${title[1]}</span></h1>
 <p style="margin:0;${sans}font-size:16px;line-height:1.5;color:#c9b9a4;">${safe(summary)}</p></td></tr>
 <tr><td>${body}</td></tr>
-<tr><td style="padding:24px 4px 0;"><a href="${safe(url)}" style="display:inline-block;padding:13px 26px;border-radius:30px;background:#cc3b20;color:#ffffff;text-decoration:none;${sans}font-size:15px;font-weight:bold;">Open Forno</a>
+<tr><td style="padding:24px 4px 0;"><a href="${safe(kitchen(url))}" style="display:inline-block;padding:13px 26px;border-radius:30px;background:#cc3b20;color:#ffffff;text-decoration:none;${sans}font-size:15px;font-weight:bold;">Open Forno</a>
 <p style="margin:18px 0 0;${sans}font-size:13px;line-height:1.5;color:#c9b9a4;">${safe(note)}</p></td></tr>
 </table></td></tr></table></body></html>`
 }
@@ -29,7 +31,7 @@ function lowStock({counts,threshold},fresh,url){
   const summary=low.length+(low.length===1?' ingredient is':' ingredients are')+' below your alert level of '+threshold+'.'
   const groups=[...new Set(rows.map(r=>r.group))]
   const text=[...fresh.map(id=>rows[id].name+' — '+rows[id].left),'',summary,'','Full inventory',
-    ...groups.flatMap(g=>['',g,...rows.filter(r=>r.group===g).map(r=>(r.low?'LOW  ':'     ')+r.name+' — '+r.left)]),'','Update stock: '+url].join('\n')
+    ...groups.flatMap(g=>['',g,...rows.filter(r=>r.group===g).map(r=>(r.low?'LOW  ':'     ')+r.name+' — '+r.left)]),'','Update stock: '+kitchen(url)].join('\n')
 
   const badge=r=>r.low?`<span style="display:inline-block;padding:3px 10px;border-radius:20px;background:#cc3b20;color:#ffffff;font-size:12px;font-weight:bold;">${r.left?'Low':'Sold out'}</span>`
     :'<span style="color:#a9c98a;font-size:13px;">In stock</span>'
@@ -56,7 +58,7 @@ function newOrder(order,url){
   const rows=names.map((n,i)=>`<tr><td style="padding:11px 16px;${i?'border-top:1px solid #3a2c22;':''}${sans}font-size:15px;color:#f8eddc;">${safe(n)}</td></tr>`).join('')
   const body=`<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#1f1610" style="background:#1f1610;border:1px solid #3a2c22;border-collapse:collapse;">
 <tr><td style="padding:18px 16px 12px;${serif}font-size:21px;color:#ff8a5c;">${safe(name)} · ${total}</td></tr>${rows}</table>`
-  return {subject,text:[summary,'',name+' — '+total,...names,'','Open orders: '+url].join('\n'),
+  return {subject,text:[summary,'',name+' — '+total,...names,'','Open orders: '+kitchen(url)].join('\n'),
     html:frame({subject,title:['New','order.'],summary,body,url,note:signIn+' then open Orders to start it.'})}
 }
 
@@ -65,7 +67,7 @@ function welcome(email,password,by,url){
   const summary=by+' gave you access to the Forno kitchen. You will also get stock and order emails.'
   const row=(label,value)=>`<tr><td style="padding:16px 16px 0;${sans}font-size:13px;color:#c9b9a4;">${label}</td></tr><tr><td style="padding:4px 16px 14px;font-family:Consolas,Menlo,monospace;font-size:18px;color:#f8eddc;">${safe(value)}</td></tr>`
   const body=`<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#1f1610" style="background:#1f1610;border:1px solid #3a2c22;">${row('Email',email)}${row('Password',password)}</table>`
-  return {subject,text:[summary,'','Email: '+email,'Password: '+password,'','Open Forno: '+url,signIn.replace(/,$/,'.'),'If you did not expect this, ignore this email.'].join('\n'),
-    html:frame({subject,title:['Welcome to the','kitchen.'],summary,body,url,note:signIn.replace(/,$/,'.')+' If you did not expect this, ignore this email.'})}
+  return {subject,text:[summary,'','Email: '+email,'Password: '+password,'','Sign in to the kitchen: '+kitchen(url),'If you did not expect this, ignore this email.'].join('\n'),
+    html:frame({subject,title:['Welcome to the','kitchen.'],summary,body,url,note:'This button opens the kitchen sign in page. If you did not expect this, ignore this email.'})}
 }
 module.exports={lowStock,newOrder,welcome}

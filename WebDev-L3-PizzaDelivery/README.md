@@ -81,6 +81,7 @@ render.yaml in the repository root describes one free web service that serves th
 - backend/emails.cjs builds the kitchen emails: low inventory with the full stock table, new paid orders, and logins for new team members.
 - The kitchen owner's login comes from ADMIN_EMAIL and ADMIN_PASSWORD. Anyone signed in to the kitchen can add team members on the Team page. Forno emails each one a generated password and stores only its hash. Members get the same stock and order emails. Only the owner can remove members, and removal takes effect at once.
 - Order and stock changes reach open pages at once over a streaming connection. Pages also check every five seconds as a backup.
+- Customers and kitchen members can turn on system notifications from the orders page. They appear while Forno is open in a background tab. They do not arrive once every Forno tab is closed.
 - backend/store.cjs provides a transactional MongoDB store and a separate in-memory demo store.
 - backend/test.cjs exercises the demo API including duplicate confirmation, access controls, stock exhaustion, status updates and password resets.
 
