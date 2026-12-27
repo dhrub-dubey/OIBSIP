@@ -156,3 +156,74 @@ test('kitchen team logins, live updates and permissions',async t=>{
   await call('admin/orders',null,cook,403)
   await call('auth/admin',{email:'cook@example.test',password:again.password})
 })
+
+test('push goes only to the right people and only to real push services',async t=>{
+  const sent=[]
+  let gone=false
+  const deliver=async(sub,body)=>{
+    if(gone)throw Object.assign(Error('gone'),{statusCode:410})
+    sent.push([sub.endpoint.split('/').pop(),JSON.parse(body)])
+  }
+  const {server}=await start(true,0,{deliver})
+  t.after(()=>server.close())
+  await once(server,'listening')
+  async function call(path,body,token='',status=200){
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{method:body?'POST':'GET',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(4000)})
+    const data=await res.json()
+    assert.equal(res.status,status,path+' '+JSON.stringify(data))
+    return data
+  }
+  const settle=()=>new Promise(r=>setTimeout(r,60))
+  const sub=(name,host='https://fcm.googleapis.com')=>({subscription:{endpoint:host+'/fcm/send/'+name,keys:{p256dh:'B'.repeat(87),auth:'a'.repeat(22)}}})
+  const join=async email=>{
+    const user={email,password:'Hello12345'}
+    await call('auth/verify',{code:(await call('auth/register',user)).link.split('=')[1]})
+    return (await call('auth/login',user)).token
+  }
+  const [ann,ben]=[await join('ann@example.test'),await join('ben@example.test')]
+  const owner=(await call('auth/admin',{email:'admin@forno.test',password:'FornoDemo123!'})).token
+  const {password}=await call('admin/team',{email:'cook@example.test'},owner)
+  const cook=(await call('auth/admin',{email:'cook@example.test',password})).token
+  assert.match((await call('config')).push,/^[\w-]{80,}$/)
+  await call('customer/push',sub('x'),'',401)
+  await call('admin/push',sub('x'),ann,403)
+  for(const host of ['http://fcm.googleapis.com','https://127.0.0.1','https://fcm.googleapis.com.evil.test','https://fcm.googleapis.com:8443'])
+    await call('customer/push',sub('x',host),ann,400)
+  await call('customer/push',{},ann,400)
+  await call('customer/push',sub('ann'),ann)
+  await call('customer/push',sub('ben'),ben)
+  await call('admin/push',sub('owner'),owner)
+  await call('admin/push',sub('cook'),cook)
+  const buy=async()=>{
+    const {_id}=await call('customer/order',{picks:recipes[0].picks,address:'Demo street, Kolkata'},ann)
+    await call('customer/confirm/'+_id,{success:true},ann)
+    await settle()
+    return _id
+  }
+  const id=await buy()
+  assert.deepEqual(sent.map(s=>s[0]).sort(),['cook','owner'])
+  assert.equal(sent[0][1].body,'Margherita · ₹264')
+  assert.ok(!JSON.stringify(sent).includes('Demo street'))
+  sent.length=0
+  await call('admin/status/'+id,{stage:1},owner)
+  await settle()
+  assert.deepEqual(sent.map(s=>[s[0],s[1].role,s[1].body]),[['ann','user','Your Margherita is now: In Kitchen']])
+  sent.length=0
+  await call('admin/team/remove',{email:'cook@example.test'},owner)
+  await buy()
+  assert.deepEqual(sent.map(s=>s[0]),['owner'])
+  sent.length=0
+  await call('customer/push/remove',{endpoint:sub('ann').subscription.endpoint},ben)
+  await call('admin/push/remove',{endpoint:sub('owner').subscription.endpoint},owner)
+  await buy()
+  assert.equal(sent.length,0)
+  gone=true
+  await call('admin/status/'+id,{stage:2},owner)
+  await settle()
+  gone=false
+  const again=await buy()
+  await call('admin/status/'+again,{stage:1},owner)
+  await settle()
+  assert.equal(sent.length,0)
+})

@@ -1,10 +1,30 @@
-// Phones only allow notifications from a service worker. This one opens Forno when a notification is tapped.
+// Runs even when Forno's tab is asleep or closed, so notifications still arrive.
+const windows=()=>self.clients.matchAll({type:'window',includeUncontrolled:true})
+// One browser can hold a customer tab and a kitchen tab. A sleeping tab does not answer.
+const roleOf=client=>new Promise(resolve=>{
+  const {port1,port2}=new MessageChannel()
+  port1.onmessage=e=>resolve(e.data)
+  setTimeout(resolve,400)
+  client.postMessage('role',[port2])
+})
+self.addEventListener('install',()=>self.skipWaiting())
+self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
+self.addEventListener('push',event=>event.waitUntil((async()=>{
+  const {role,title,body,tag}=event.data.json()
+  // Someone already looking at that page sees the message there instead.
+  const looking=(await windows()).find(c=>c.focused&&c.visibilityState==='visible')
+  if(looking&&await roleOf(looking)===role)return
+  await self.registration.showNotification(title,{body,tag,renotify:true,requireInteraction:role==='admin',data:{role}})
+})()))
 self.addEventListener('notificationclick',event=>{
   event.notification.close()
+  const role=event.notification.data?.role
   event.waitUntil((async()=>{
-    const [open]=await self.clients.matchAll({type:'window',includeUncontrolled:true})
-    if(!open)return self.clients.openWindow('/')
-    open.postMessage('orders')
-    return open.focus()
+    const open=await windows()
+    const roles=await Promise.all(open.map(roleOf))
+    const target=open[roles.indexOf(role)]||(open.length===1&&!roles[0]?open[0]:null)
+    if(!target)return self.clients.openWindow(role==='admin'?'/#kitchen':'/#orders')
+    target.postMessage('orders')
+    return target.focus()
   })())
 })

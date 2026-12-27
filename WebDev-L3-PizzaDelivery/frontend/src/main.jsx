@@ -43,11 +43,39 @@ function listen(role,onChange){
  })()
  return ()=>stop.abort()
 }
+// Asks the browser for a push address and gives it to the server.
+let pushed=false
+const pushAddress=async()=>(await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())
+const within=(ms,work)=>Promise.race([work,new Promise((_,no)=>setTimeout(()=>no(Error('No answer from the push service')),ms))])
+// Two tabs asking at the same moment can block each other, so they take turns.
+const inTurn=work=>navigator.locks?navigator.locks.request('forno-push',work):work()
+async function subscribe(role,tries=6){
+ pushed=false
+ try{
+   await navigator.serviceWorker.register('/sw.js')
+   const {pushManager}=await navigator.serviceWorker.ready
+   const options={userVisibleOnly:true,applicationServerKey:config.push}
+   const subscription=await inTurn(()=>within(45000,pushManager.subscribe(options).catch(async e=>{
+     // The server's key changed, so start again with the new one.
+     const old=await pushManager.getSubscription()
+     if(!old)throw e
+     await old.unsubscribe()
+     return pushManager.subscribe(options)
+   })))
+   if(saved()?.role!==role)return
+   await api((role==='admin'?'admin':'customer')+'/push',{subscription})
+   pushed=true
+ }catch(e){
+   console.warn('Push is unavailable, so notifications need an open tab:',e.message)
+   // The push service can be slow to answer the first time.
+   if(tries>1)setTimeout(()=>{if(saved()?.role===role)subscribe(role,tries-1)},5000)
+ }
+}
 const alertState=()=>'Notification' in window?Notification.permission:'unsupported'
-// Shows a system notification, but only when the visitor is not already looking at Forno.
+// The backup when push is unavailable. Shows only when the visitor is not already looking at Forno.
 async function notify(title,body,tag,stay,open){
- if(alertState()!=='granted'||(!document.hidden&&document.hasFocus()))return
- const options={body,tag,requireInteraction:stay}
+ if(pushed||alertState()!=='granted'||(!document.hidden&&document.hasFocus()))return
+ const options={body,tag,renotify:true,requireInteraction:stay,data:{role:stay?'admin':'user'}}
  try{
    const note=new Notification(title,options)
    note.onclick=()=>{window.focus();open();note.close()}
@@ -84,7 +112,7 @@ function Password(){
 }
 function App(){
  const [hash,code]=location.hash.slice(1).split('=')
- const [page,setPage]=useState(!customer&&['verify','reset'].includes(hash)?hash:hash!=='kitchen'?'menu':saved()?.role==='admin'?'orders':'admin')
+ const [page,setPage]=useState(!customer&&['verify','reset'].includes(hash)?hash:hash==='kitchen'?(saved()?.role==='admin'?'orders':'admin'):hash==='orders'?(saved()?'orders':'login'):'menu')
  const [session,setSession]=useState(saved)
  const [menu,setMenu]=useState(null),[orders,setOrders]=useState([])
  const [picks,setPicks]=useState(blank),[step,setStep]=useState(0)
@@ -173,14 +201,18 @@ function App(){
    return ()=>{clearTimeout(id);document.removeEventListener('visibilitychange',count)}
  },[toast])
  useEffect(()=>{
-   const tapped=e=>{if(e.data==='orders')go('orders')}
+   const tapped=e=>{
+     if(e.data==='orders'&&saved())go('orders')
+     if(e.data==='role')e.ports[0].postMessage(saved()?.role)
+   }
    navigator.serviceWorker?.addEventListener('message',tapped)
    return ()=>navigator.serviceWorker?.removeEventListener('message',tapped)
  },[])
+ useEffect(()=>{if(session&&alerts==='granted')subscribe(session.role)},[session,alerts])
  async function allowAlerts(){
    const answer=await Notification.requestPermission()
    setAlerts(answer)
-   if(answer==='granted')setNotice('Notifications are on. Keep Forno open in a tab and we’ll tell you when something changes.')
+   if(answer==='granted')setNotice('Notifications are on. We’ll tell you when something changes.')
  }
  // Compares with the last list to announce new orders to the kitchen and progress to the customer.
  function track(list,{recipes,stages}){
@@ -222,6 +254,9 @@ function App(){
    }
  }
  async function logout(){
+   pushed=false
+   const address=await pushAddress().catch(()=>null)
+   if(address)await api((admin?'admin':'customer')+'/push/remove',{endpoint:address.endpoint}).catch(()=>{})
    if(customer&&!admin){
      const {error}=await customer.auth.signOut({scope:'local'})
      if(error){setError(error.message);return}

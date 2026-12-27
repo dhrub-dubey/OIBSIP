@@ -4,10 +4,11 @@ const {items,recipes,quote,stages}=require('./menu.cjs')
 const {lowStock,newOrder,welcome}=require('./emails.cjs')
 const {services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
 const connect=require('./store.cjs')
+const webPush=require('./push.cjs')
 function ensure(condition,message,status=400){
   if(!condition) throw Object.assign(Error(message),{http:status})
 }
-async function start(demo=false,port=Number(process.env.PORT||3000),{local=false,supabase=demo&&!local?{}:process.env}={}){
+async function start(demo=false,port=Number(process.env.PORT||3000),{local=false,supabase=demo&&!local?{}:process.env,deliver}={}){
   const svc=services(demo)
   const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key}=supabase
   const hosted=!!(url||key)
@@ -22,6 +23,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   await db(async t=>{
     if(!await t.get('stock','menu'))await t.put('stock',{_id:'menu',counts:items.map(()=>50),threshold,alerted:[]})
   })
+  const push=await webPush(db,svc,deliver)
   app.disable('x-powered-by')
   app.use(express.json({limit:'16kb'}))
   app.use(express.static(path.join(__dirname,'../frontend/dist')))
@@ -67,7 +69,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     return googleCheck
   }
   app.get('/api/config',async(req,res)=>{
-    res.json({local,supabase:auth?{url,key,google:await googleEnabled()}:null})
+    res.json({local,push:push.key,supabase:auth?{url,key,google:await googleEnabled()}:null})
   })
   app.get('/api/menu',async(req,res)=>{
     const stock=await db(t=>t.get('stock','menu'))
@@ -136,6 +138,16 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     live.add(client)
     res.on('close',()=>{clearInterval(beat);live.delete(client)})
   })
+  app.post(['/api/customer/push','/api/admin/push'],async(req,res)=>{
+    ensure(push.valid(req.body?.subscription),'This browser cannot receive notifications')
+    await push.save(req.user,req.body.subscription)
+    res.json({ok:true})
+  })
+  app.post(['/api/customer/push/remove','/api/admin/push/remove'],async(req,res)=>{
+    await push.forget(req.user,req.body?.endpoint)
+    res.json({ok:true})
+  })
+  const nameOf=order=>recipes.find(r=>r.picks.join()===order.picks.join())?.title||'Custom pizza'
   // The owner's mail must arrive. A team member's failed address is only logged.
   async function mailTeam({subject,text,html}){
     await svc.mail(svc.admin,subject,text,html)
@@ -231,18 +243,20 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     res.json(paid)
     if(first){
       announce(paid.owner)
+      push.send('admin',null,{title:'New order',body:nameOf(paid)+' · ₹'+paid.total,tag:'forno-new-'+paid._id})
       mailTeam(newOrder(paid,svc.url)).catch(e=>console.error('Order email failed:',e.message))
     }
   })
   app.post('/api/admin/status/:id',async(req,res)=>{
-    const owner=await db(async t=>{
+    const moved=await db(async t=>{
       const row=await t.get('orders',req.params.id)
       ensure(row?.state==='paid'&&req.body.stage===row.stage+1&&stages[req.body.stage],'Refresh the order list',409)
       row.stage++
       await t.put('orders',row)
-      return row.owner
+      return row
     })
-    announce(owner)
+    announce(moved.owner)
+    push.send('user',moved.owner,{title:'Order update',body:'Your '+nameOf(moved)+' is now: '+stages[moved.stage],tag:'forno-'+moved._id})
     res.json({ok:true})
   })
   app.post('/api/admin/stock',async(req,res)=>{
