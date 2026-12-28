@@ -227,3 +227,62 @@ test('push goes only to the right people and only to real push services',async t
   await settle()
   assert.equal(sent.length,0)
 })
+
+test('kitchen pizzas: names, prices, ordering and permissions',async t=>{
+  const {suggestNames}=await import('../frontend/src/names.js')
+  const {items}=require('./menu.cjs')
+  // Every possible pizza gets several usable names.
+  const name=/^[\p{L}\p{N}][\p{L}\p{N} '’&-]{2,39}$/u
+  for(let b=0;b<5;b++)for(let s=5;s<10;s++)for(let c=10;c<14;c++)for(let v=0;v<256;v++){
+    const picks=[b,s,c,...items.map((_,i)=>i).slice(14).filter((_,k)=>v>>k&1)]
+    const names=suggestNames(picks,recipes.map(r=>r.title))
+    assert.ok(names.length>=2&&names.every(n=>name.test(n)),picks+' '+names)
+  }
+  assert.equal(suggestNames([0,5,10,19,20])[0],'Mexican Fiesta')
+  assert.ok(!suggestNames([0,5,10,19,20],['mexican fiesta']).includes('Mexican Fiesta'))
+
+  const {server}=await start(true,0)
+  t.after(()=>server.close())
+  await once(server,'listening')
+  async function call(path,body,token='',status=200){
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{method:body?'POST':'GET',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(4000)})
+    const data=await res.json()
+    assert.equal(res.status,status,path+' '+JSON.stringify(data))
+    return data
+  }
+  const user={email:'customer@example.test',password:'Hello12345'}
+  await call('auth/verify',{code:(await call('auth/register',user)).link.split('=')[1]})
+  const customer=(await call('auth/login',user)).token
+  const admin=(await call('auth/admin',{email:'admin@forno.test',password:'FornoDemo123!'})).token
+  const pizza={picks:[4,9,11,20,19],title:'  Mexican   Fiesta ',price:299}
+  await call('admin/pizza',pizza,'',403)
+  await call('admin/pizza',pizza,customer,403)
+  await call('admin/pizza/remove',{id:'x'},customer,403)
+  for(const bad of [{price:0},{price:1.5},{price:'299'},{price:5000},{title:'ab'},{title:'<b>Bad</b>'},{title:'x'.repeat(41)},{picks:[0,5]},{picks:null}])
+    await call('admin/pizza',{...pizza,...bad},admin,400)
+  await call('admin/pizza',{...pizza,title:'margherita'},admin,409)
+  await call('admin/pizza',{...pizza,picks:recipes[0].picks},admin,409)
+  await call('admin/pizza',pizza,admin)
+  await call('admin/pizza',{...pizza,title:'Other name',picks:[4,9,11,19,20]},admin,409)
+  const added=(await call('menu')).recipes.at(-1)
+  assert.deepEqual([added.title,added.price,added.picks],['Mexican Fiesta',299,[4,9,11,19,20]])
+  assert.equal(added.by,undefined)
+
+  const order={picks:[4,9,11,20,19],address:'Demo street, Kolkata',shown:299}
+  await call('customer/order',{...order,shown:100},customer,409)
+  const placed=await call('customer/order',order,customer)
+  assert.deepEqual([placed.total,placed.title],[299,'Mexican Fiesta'])
+  await call('customer/confirm/'+placed._id,{success:true},customer)
+  // Changing the pizza goes back to ingredient prices.
+  const changed=await call('customer/order',{picks:[4,9,11,19],address:order.address},customer)
+  assert.deepEqual([changed.total,changed.title],[quote([4,9,11,19]),'Custom pizza'])
+
+  await call('admin/pizza',{id:added.id,...pizza,title:'Fiesta Verde',price:349},admin)
+  await call('customer/order',order,customer,409)
+  assert.equal((await call('customer/order',{...order,shown:349},customer)).total,349)
+  await call('admin/pizza/remove',{id:added.id},admin)
+  assert.equal((await call('menu')).recipes.length,recipes.length)
+  await call('admin/pizza',{id:added.id,...pizza},admin,404)
+  assert.equal((await call('customer/orders',null,customer))[0].title,'Mexican Fiesta')
+})

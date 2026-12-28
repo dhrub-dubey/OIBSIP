@@ -21,4 +21,7 @@ function quote(picks){
     throw Error('Invalid recipe')
   return picks.reduce((sum,id)=>sum+items[id].price,0)
 }
-module.exports={items,recipes,stages,quote}
+// The order in which vegetables were chosen does not matter.
+const same=(a,b)=>a.length===b.length&&a.every(id=>b.includes(id))
+const find=(list,picks)=>list.find(r=>same(r.picks,picks))
+module.exports={items,recipes,stages,quote,find}

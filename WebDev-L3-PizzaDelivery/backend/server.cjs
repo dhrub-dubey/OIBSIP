@@ -1,6 +1,6 @@
 const express=require('express')
 const path=require('node:path')
-const {items,recipes,quote,stages}=require('./menu.cjs')
+const {items,recipes,quote,stages,find}=require('./menu.cjs')
 const {lowStock,newOrder,welcome,account}=require('./emails.cjs')
 const {services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
 const connect=require('./store.cjs')
@@ -71,9 +71,12 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.get('/api/config',async(req,res)=>{
     res.json({local,push:push.key,supabase:auth?{url,key,google:await googleEnabled()}:null})
   })
+  // The built-in favourites, then the pizzas the kitchen added.
+  const menuPizzas=async t=>[...recipes,...(await t.list('pizzas')).sort((a,b)=>a.created-b.created)
+    .map(({_id,title,picks,price})=>({id:_id,title,picks,price}))]
   app.get('/api/menu',async(req,res)=>{
-    const stock=await db(t=>t.get('stock','menu'))
-    res.json({demo,items,recipes,stages,counts:stock.counts,threshold:stock.threshold})
+    const {stock,pizzas}=await db(async t=>({stock:await t.get('stock','menu'),pizzas:await menuPizzas(t)}))
+    res.json({demo,items,recipes:pizzas,stages,counts:stock.counts,threshold:stock.threshold})
   })
   app.post('/api/auth/:action',async(req,res)=>{
     const {action}=req.params
@@ -132,6 +135,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   })
   // Open connections that are told when something changes. They carry no data, so pages fetch what they may see.
   const live=new Set()
+  const announceAll=()=>{for(const c of live)c.res.write('data: changed\n\n')}
   const announce=owner=>{for(const c of live)if(c.admin||c.owner===owner)c.res.write('data: changed\n\n')}
   app.get(['/api/customer/live','/api/admin/live'],(req,res)=>{
     res.set({'Content-Type':'text/event-stream','Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no'})
@@ -150,7 +154,31 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     await push.forget(req.user,req.body?.endpoint)
     res.json({ok:true})
   })
-  const nameOf=order=>recipes.find(r=>r.picks.join()===order.picks.join())?.title||'Custom pizza'
+  const nameOf=order=>order.title||find(recipes,order.picks)?.title||'Custom pizza'
+  app.post('/api/admin/pizza',async(req,res)=>{
+    const {id,picks,price}=req.body||{}
+    const title=String(req.body?.title||'').trim().replace(/\s+/g,' ')
+    try{quote(picks)}catch{ensure(false,'Choose a base, a sauce and a cheese')}
+    ensure(title.length>=3&&title.length<=40&&/^[\p{L}\p{N}][\p{L}\p{N} '’&-]*$/u.test(title),'Use a name of 3–40 letters, numbers and spaces')
+    ensure(Number.isInteger(price)&&price>=49&&price<=4999,'Use a price from ₹49 to ₹4999')
+    await db(async t=>{
+      const old=id?await t.get('pizzas',String(id)):null
+      ensure(!id||old,'This pizza was removed',404)
+      const others=(await menuPizzas(t)).filter(r=>!old||r.id!==old._id)
+      ensure(![...others.map(r=>r.title.toLowerCase()),'custom pizza'].includes(title.toLowerCase()),'That name is already on the menu',409)
+      const twin=find(others,picks)
+      ensure(!twin,'The same ingredients are already on the menu as '+twin?.title,409)
+      ensure(old||others.length<recipes.length+30,'The menu is full. Remove a pizza first.',409)
+      await t.put('pizzas',{_id:old?._id||token().slice(0,20),title,picks:[...picks].sort((a,b)=>a-b),price,by:old?.by||req.user.email,created:old?.created||Date.now()})
+    })
+    announceAll()
+    res.json({ok:true})
+  })
+  app.post('/api/admin/pizza/remove',async(req,res)=>{
+    await db(t=>t.remove('pizzas',String(req.body?.id||'')))
+    announceAll()
+    res.json({ok:true})
+  })
   // The owner's mail must arrive. A team member's failed address is only logged.
   async function mailTeam({subject,text,html}){
     await svc.mail(svc.admin,subject,text,html)
@@ -194,9 +222,13 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.get('/api/customer/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{owner:req.user.subject||req.user.email,state:'paid'}))))
   app.get('/api/admin/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{state:'paid'}))))
   app.post('/api/customer/order',async(req,res)=>{
-    const {picks,address}=req.body
+    const {picks,address,shown}=req.body
     let total
     try{total=quote(picks)}catch{ensure(false,'Choose a valid recipe')}
+    // The kitchen's price covers its pizza exactly as listed. Anything else is priced by ingredient.
+    const listed=find(await db(menuPizzas),picks)
+    total=listed?.price??total
+    ensure(shown===undefined||shown===total,'The price is now ₹'+total+'. Check your order and try again.',409)
     ensure(typeof address==='string'&&address.trim().length>=8&&address.length<=300,'Enter a complete delivery address')
     const owner=req.user.subject||req.user.email
     const recipe=ids=>[...ids].sort((a,b)=>a-b).join()
@@ -211,7 +243,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     const reply=row=>res.json({...row,key:demo?null:process.env.RAZORPAY_KEY_ID})
     const held=await db(resume)
     if(held)return reply(held)
-    const order={_id:token().slice(0,20),picks,address,owner,contact:req.user.email,total,stage:0,state:'pending',created:Date.now()}
+    const order={_id:token().slice(0,20),title:listed?.title||'Custom pizza',picks,address,owner,contact:req.user.email,total,stage:0,state:'pending',created:Date.now()}
     order.gateway=await svc.create(order)
     reply(await db(async t=>{
       // Check again in case a simultaneous request reserved this pizza first.

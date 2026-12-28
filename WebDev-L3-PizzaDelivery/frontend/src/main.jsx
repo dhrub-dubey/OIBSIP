@@ -8,6 +8,7 @@ import dough from './photos/dough.webp'
 import flour from './photos/flour.webp'
 import './style.css'
 import {customerAuth} from './auth'
+import {suggestNames} from './names'
 
 let config,customer
 const callback=new URLSearchParams(location.hash.slice(1))
@@ -19,7 +20,9 @@ const saved=()=>JSON.parse(sessionStorage.getItem('forno')||'null')
 const money=n=>'₹'+n
 const groups=['Base','Sauce','Cheese','Vegetables']
 const blank=[0,5,10]
-const nameOf=(recipes,ids)=>recipes.find(r=>r.picks.join()===ids.join())?.title||'Custom pizza'
+const listed=(recipes,ids)=>recipes.find(r=>r.picks.length===ids.length&&r.picks.every(id=>ids.includes(id)))
+const nameOf=(recipes,ids)=>listed(recipes,ids)?.title||'Custom pizza'
+const newPizza={picks:blank,title:null,price:null,idea:0}
 async function bearer(){
  const session=saved()
  return 'Bearer '+((customer&&session?.role==='user'?(await customer.auth.getSession()).data.session?.access_token:session?.token)||'')
@@ -154,6 +157,7 @@ function App(){
  const [address,setAddress]=useState(''),[nav,setNav]=useState(false)
  const [held,setHeld]=useState('')
  const [team,setTeam]=useState(null),[toast,setToast]=useState('')
+ const [draft,setDraft]=useState(newPizza)
  const [alerts,setAlerts]=useState(alertState)
  const reload=useRef(()=>{}),seen=useRef({})
  const admin=session?.role==='admin'
@@ -223,7 +227,7 @@ function App(){
    setOrders(list.sort((a,b)=>b.created-a.created))
    if(!old)return
    for(const o of list.filter(o=>admin?!(o._id in old):o.stage>old[o._id])){
-     const name=nameOf(recipes,o.picks)
+     const name=o.title||nameOf(recipes,o.picks)
      const text=admin?'New order: '+name+' · '+money(o.total):'Your '+name+' is now: '+stages[o.stage]
      setToast(text)
      notify(admin?'New order':'Order update',admin?name+' · '+money(o.total):text,'forno-'+(admin?'new-':'')+o._id,admin,()=>go('orders'))
@@ -231,7 +235,9 @@ function App(){
  }
  if(!menu)return <main className="wrap plain">{error||'Warming the oven…'}</main>
  const {items,counts,recipes,stages,demo}=menu
- const cost=ids=>ids.reduce((sum,i)=>sum+items[i].price,0)
+ const sum=ids=>ids.reduce((total,i)=>total+items[i].price,0)
+ // A kitchen price covers that pizza exactly as listed.
+ const cost=ids=>listed(recipes,ids)?.price??sum(ids)
  const describe=ids=>ids.map(i=>items[i].name).join(' · ')
  const title=ids=>nameOf(recipes,ids)
  const recipeKey=[...picks].sort((a,b)=>a-b).join()
@@ -262,7 +268,7 @@ function App(){
      if(error){setError(error.message);return}
    }
    sessionStorage.removeItem('forno-draft')
-   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setTeam(null);setToast('');setAddress('');setHeld('');setPending(false);go('menu')
+   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setTeam(null);setDraft(newPizza);setToast('');setAddress('');setHeld('');setPending(false);go('menu')
  }
  function auth(e){
    e.preventDefault()
@@ -296,7 +302,7 @@ function App(){
      setPending(true);go('login');return}
    run(async()=>{
      setHeld('')
-     const order=await api('customer/order',{picks,address})
+     const order=await api('customer/order',{picks,address,shown:cost(picks)}).catch(e=>{reload.current();throw e})
      setHeld(recipeKey)
      const proof=demo?{success:true}:await checkout(order,session.email)
      const result=await api('customer/confirm/'+order._id,proof)
@@ -316,6 +322,27 @@ function App(){
    if(confirm('Remove '+email+' from the kitchen team? They lose access straight away.'))
      run(async()=>{await api('admin/team/remove',{email});setTeam(await api('admin/team'));setNotice(email+' was removed')})
  }
+ // Until the kitchen types its own, the name and price follow the ingredients.
+ const ideas=suggestNames(draft.picks,recipes.filter(r=>r.id!==draft.id||!r.id).map(r=>r.title))
+ const draftTitle=draft.title??ideas[draft.idea%ideas.length]
+ const draftPrice=draft.price??sum(draft.picks)
+ const pickDraft=id=>{
+   const slot=groups.indexOf(items[id].group)
+   setDraft({...draft,idea:0,picks:slot<3?draft.picks.map((x,i)=>i===slot?id:x):
+     draft.picks.includes(id)?draft.picks.filter(x=>x!==id):[...draft.picks,id]})
+ }
+ const savePizza=e=>{
+   e.preventDefault()
+   run(async()=>{
+     await api('admin/pizza',{id:draft.id,picks:draft.picks,title:draftTitle,price:Number(draftPrice)})
+     setMenu(await api('menu'));setDraft(newPizza);window.scrollTo(0,0)
+     setNotice(draftTitle.trim()+(draft.id?' was updated':' is on the menu'))
+   })
+ }
+ const removePizza=r=>{
+   if(confirm('Remove '+r.title+' from the menu? Orders already placed are not affected.'))
+     run(async()=>{await api('admin/pizza/remove',{id:r.id});setMenu(await api('menu'));if(draft.id===r.id)setDraft(newPizza);setNotice(r.title+' was removed')})
+ }
  const editStock=(e,id)=>{
    e.preventDefault()
    const value=Number(new FormData(e.currentTarget).get('value'))
@@ -333,6 +360,7 @@ function App(){
     <button onClick={showMenu}>Menu</button>
     {admin?<button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory</button>:<button aria-current={['build','summary'].includes(page)?'page':undefined} onClick={()=>build()}>Build your own</button>}
     {session&&<button aria-current={page==='orders'?'page':undefined} onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
+    {admin&&<button aria-current={page==='pizzas'?'page':undefined} onClick={()=>go('pizzas')}>Pizzas</button>}
     {admin&&<button aria-current={page==='team'?'page':undefined} onClick={()=>go('team')}>Team</button>}
    </nav>
    <button className="outline" onClick={session?logout:()=>go('login')}><UserRound size={17}/>{session?'Sign out':'Sign in'}</button>
@@ -346,8 +374,8 @@ function App(){
  {page==='menu'&&<>
   <Story admin={admin} counts={groups.map(g=>items.filter(x=>x.group===g).length)} onBuild={()=>admin?go('orders'):build()} onMenu={showMenu}/>
   <section className="wrap favourites" id="favourites">
-  <div className="split"><h2>House <em>favourites</em></h2><p>Six to start from. Change anything.</p></div>
-  <div className="grid">{recipes.map(r=><article key={r.title}>
+  <div className="split"><h2>House <em>favourites</em></h2><p>{recipes.length===6?'Six':recipes.length} to start from. Change anything.</p></div>
+  <div className="grid">{recipes.map(r=><article key={r.id||r.title}>
    <div className="art"><Pizza picks={r.picks}/></div>
    <div className="info"><div className="split"><h3>{r.title}</h3><b>{money(cost(r.picks))}</b></div>
    <p>{describe(r.picks.slice(1))}</p>
@@ -369,11 +397,13 @@ function App(){
    <small>STEP {step+1} OF 4</small><h2>{['Choose a base','Choose a sauce','Pick your cheese','Add vegetables'][step]}</h2>
    {items.map((item,i)=>item.group===groups[step]&&<button key={i} aria-pressed={picks.includes(i)} disabled={!counts[i]&&!picks.includes(i)} className={'choice '+(picks.includes(i)?'active':'')} onClick={()=>select(i)}>
     <Swatch id={i}/>{item.name}<span>{counts[i]?money(item.price):'Sold out'}</span>{picks.includes(i)&&<Check size={17}/>}</button>)}
+   {cost(picks)!==sum(picks)&&<p>{money(cost(picks))} is for this pizza as listed. If you change it, each ingredient is priced on its own.</p>}
    <div className="split actions"><button onClick={()=>step?setStep(step-1):go('menu')}><ArrowLeft size={16}/> Back</button>
    <button className="red" onClick={()=>step===3?go('summary'):setStep(step+1)}>{step===3?'Review':'Next'} · {money(cost(picks))}</button></div>
   </>:<>
    <h2>Order summary</h2>
    {picks.map(i=><p key={i} className="split">{items[i].name}<b>{money(items[i].price)}</b></p>)}
+   {cost(picks)!==sum(picks)&&<p className="split">Kitchen price<b>{cost(picks)<sum(picks)?'−':'+'}{money(Math.abs(cost(picks)-sum(picks)))}</b></p>}
    <h3 className="split">Total <span>{money(cost(picks))}</span></h3>
    <label>Delivery address<textarea maxLength="300" value={address} onChange={e=>setAddress(e.target.value)} placeholder="House, street, city and PIN"/></label>
    {soldOut.length>0&&<p>Sold out — {describe(soldOut)}. Edit your pizza.</p>}
@@ -398,13 +428,31 @@ function App(){
  {!orders.length&&<p>No orders yet.</p>}
  {orders.map(o=><section className="panel order" key={o._id}>
   <small>#{o._id.slice(-6)} · {new Date(o.created).toLocaleString()}</small>
-  <h3 className="split">{title(o.picks)}<span>{money(o.total)}</span></h3>
+  <h3 className="split">{o.title||title(o.picks)}<span>{money(o.total)}</span></h3>
   <p>{describe(o.picks)}</p><p>{admin&&(o.contact||o.owner)+' · '}{o.address}</p>
   <div className="steps">{stages.map((s,i)=><span key={s} className={i<=o.stage?'done':''}>{s}</span>)}</div>
   {admin&&o.stage<2&&<button disabled={busy} className="red" onClick={()=>run(async()=>{await api('admin/status/'+o._id,{stage:o.stage+1});setOrders((await api('admin/orders')).reverse())})}>Move to {stages[o.stage+1]}</button>}
  </section>)}</>}
  {page==='stock'&&<><h2>Inventory</h2>{stockForm('threshold',menu.threshold)}
  {groups.map(g=><section key={g} className="panel order"><h3>{g}</h3>{items.map((x,i)=>x.group===g&&<div key={i} className={counts[i]<menu.threshold?'low':''}>{stockForm(i,counts[i])}</div>)}</section>)}</>}
+ {page==='pizzas'&&<><h2>{draft.id?'Edit pizza':'Add a pizza'}</h2>
+ <form className="builder maker" onSubmit={savePizza}>
+  <div className="preview"><LivePizza picks={draft.picks} step={3}/><h3>{draftTitle}</h3><p>{describe(draft.picks)}</p></div>
+  <div className="panel">
+   {groups.map(g=><fieldset key={g}><legend>{g}</legend>{items.map((x,i)=>x.group===g&&<button type="button" key={i} aria-pressed={draft.picks.includes(i)} className={'chip '+(draft.picks.includes(i)?'active':'')} onClick={()=>pickDraft(i)}>{x.name}</button>)}</fieldset>)}
+   <label>Name<input value={draftTitle} onChange={e=>setDraft({...draft,title:e.target.value})} required minLength="3" maxLength="40"/></label>
+   <div className="split hint"><small>{draft.title===null?'Suggested from the ingredients':'Your own name'}</small>
+   <button type="button" onClick={()=>setDraft({...draft,title:null,idea:draft.title===null?draft.idea+1:0})}>{draft.title===null?'Another idea':'Suggest a name'}</button></div>
+   <label>Price (₹)<input type="number" inputMode="numeric" min="49" max="4999" step="1" required value={draftPrice} onChange={e=>setDraft({...draft,price:e.target.value})}/></label>
+   <div className="split hint"><small>Ingredients add up to {money(sum(draft.picks))}</small>
+   {draft.price!==null&&<button type="button" onClick={()=>setDraft({...draft,price:null})}>Use {money(sum(draft.picks))}</button>}</div>
+   <div className="split actions">{draft.id?<button type="button" onClick={()=>setDraft(newPizza)}>Cancel</button>:<span/>}<button className="red" disabled={busy}>{draft.id?'Save changes':'Add to menu'}</button></div>
+  </div></form>
+ <section className="panel order"><h3>Added by the kitchen</h3>
+ {!recipes.some(r=>r.id)&&<p>Nothing yet. Pizzas you add appear on the menu with the house favourites.</p>}
+ {recipes.filter(r=>r.id).map(r=><div key={r.id} className="member"><span>{r.title} · {money(r.price)}<small>{describe(r.picks)}</small></span>
+  <button disabled={busy} onClick={()=>{setNotice('');setError('');setDraft({...newPizza,id:r.id,picks:r.picks,title:r.title,price:r.price});window.scrollTo(0,0)}}>Edit</button>
+  <button disabled={busy} onClick={()=>removePizza(r)}>Remove</button></div>)}</section></>}
  {page==='team'&&<><h2>Kitchen team</h2>
  <form className="panel order" onSubmit={addMember}><h3>Add someone</h3>
   <p>Forno emails them their own password. They can manage orders and stock, add others, and get stock and order emails.</p>

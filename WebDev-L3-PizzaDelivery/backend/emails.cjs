@@ -1,5 +1,5 @@
 // Builds Forno's emails. Mail apps ignore stylesheets, so styles are inline and the layout uses tables.
-const {items,recipes}=require('./menu.cjs')
+const {items,recipes,find}=require('./menu.cjs')
 const sans="font-family:'Segoe UI',Helvetica,Arial,sans-serif;"
 const serif="font-family:Georgia,'Times New Roman',serif;"
 const safe=text=>String(text).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c])
@@ -52,7 +52,7 @@ function lowStock({counts,threshold},fresh,url){
 function newOrder(order,url){
   const total='₹'+order.total
   const names=order.picks.map(id=>items[id].name)
-  const name=recipes.find(r=>r.picks.join()===order.picks.join())?.title||'Custom pizza'
+  const name=order.title||find(recipes,order.picks)?.title||'Custom pizza'
   const subject='Forno | New order: '+name+' ('+total+')'
   const summary='Order #'+order._id.slice(-6)+' is paid and ready for the kitchen.'
   const rows=names.map((n,i)=>`<tr><td style="padding:11px 16px;${i?'border-top:1px solid #3a2c22;':''}${sans}font-size:15px;color:#f8eddc;">${safe(n)}</td></tr>`).join('')
