@@ -314,7 +314,21 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   kitchen.get('/orders',async(req,res)=>res.json(await paidOrders({},req.kitchenDb)))
   kitchen.get('/overview',async(req,res)=>{
     const [orders,stock]=await req.kitchenDb(async t=>[await t.list('orders',{state:'paid'}),await t.get('stock','menu')])
-    res.json(overview(orders,stock,nameOf))
+    res.json(overview(orders,stock,nameOf,Date.now(),Number(req.query.day)))
+  })
+  kitchen.get('/history',async(req,res)=>{
+    const orders=await req.kitchenDb(t=>t.list('orders',{state:'paid'}))
+    const limit=Math.min(500,Math.max(1,Number(req.query.limit)||20))
+    res.json(overview.history(orders,nameOf,String(req.query.period),limit))
+  })
+  // The kitchen sees the name and photo of someone who has ordered, never their saved addresses.
+  kitchen.get('/customer/:order',async(req,res)=>{
+    const settings=await req.kitchenDb(async t=>{
+      const order=await t.get('orders',req.params.order)
+      ensure(order?.state==='paid','Unknown order',404)
+      return (await t.get('profiles',order.owner))?.settings
+    })
+    res.json({name:settings?.name||'',photo:settings?.photo||''})
   })
   app.post('/api/customer/order',async(req,res)=>{
     const {address,shown}=req.body

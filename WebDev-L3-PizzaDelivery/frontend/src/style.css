@@ -210,6 +210,8 @@ nav.open{display:grid;justify-items:start;position:absolute;top:70px;right:3%;ga
 .info .why{flex:none;margin:0 0 14px;color:var(--ink)}
 .buy .outline,.buy .red{flex:1;padding-inline:12px}
 .start{justify-content:flex-start;flex-wrap:wrap}
+.back{gap:28px}
+.recent .split{margin-bottom:14px}
 .link{display:inline;padding:0;min-height:0;color:var(--ember);text-decoration:underline;text-underline-offset:4px}
 .basket-page{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px;align-items:start}
 .line{display:grid;grid-template-columns:120px minmax(0,1fr);gap:22px;margin-bottom:16px}
@@ -283,17 +285,32 @@ summary:focus-visible{outline:3px solid #ffc16c;outline-offset:2px}
 .skeleton i:nth-child(3){width:62%}
 @keyframes shimmer{from{background-position:100% 0}to{background-position:-50% 0}}
 
+.period{min-height:50px;margin-bottom:12px}
+.period button{flex:none;white-space:nowrap}
+.period h3{margin:0}
 .tiles{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line);border-radius:26px;background:var(--card);overflow:hidden}
 .tile{display:block;text-align:left;border-radius:0;padding:20px 22px;font-weight:500}
 .tile+.tile{border-left:1px solid var(--line)}
 .tile span{display:block;color:var(--soft);font-size:15px}
-.tile strong{display:block;margin-top:6px;font-size:34px;font-weight:600;letter-spacing:-.02em}
+.tile strong{display:block;margin-top:6px;height:42px;line-height:42px;font-size:34px;font-weight:600;letter-spacing:-.02em}
 .tile.warn strong{color:#ffc16c}
 .tile:focus-visible{outline-offset:-4px}
 .board{display:grid;grid-template-columns:1.6fr 1fr;gap:20px;margin-top:20px}
 .recent{grid-column:1/-1}
-.recent em{font-size:15px;color:var(--soft)}
-.recent b{min-width:70px;text-align:right}
+.ticket{width:100%;gap:16px;padding:10px 8px;border-top:1px solid var(--line);border-radius:0;text-align:left;font-weight:400}
+.ticket:hover{background:#f8eddc0a;color:inherit}
+.ticket:active{transform:none}
+.ticket span:not(.avatar){flex:1;min-width:0;overflow-wrap:anywhere}
+.ticket small{display:block;margin-top:2px}
+.ticket em{font-size:15px;color:var(--soft)}
+.ticket b{min-width:70px;text-align:right}
+.ticket>svg{flex:none;color:var(--soft)}
+select{font:inherit;color:inherit;background:#130d09;border:1px solid #f8eddc59;border-radius:14px;padding:10px 14px;min-height:44px}
+select:focus-visible{outline:3px solid #ffc16c;outline-offset:2px}
+.customer strong+p{margin-top:0}
+.fave .pizza{width:56px;flex:none;filter:none}
+.fave span{flex-basis:120px}
+.fave small{letter-spacing:0}
 .sales{border-radius:0;overflow:visible}
 .sales figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 20px}
 .sales figcaption p{margin:0;color:var(--ink)}
@@ -303,6 +320,9 @@ summary:focus-visible{outline:3px solid #ffc16c;outline-offset:2px}
 .bars{position:absolute;inset:0;display:grid;grid-template-columns:repeat(7,1fr)}
 .bars button{align-items:flex-end;padding:0;border-radius:0;min-height:0}
 .bars button:active{transform:none}
+.bars button:hover,.bars .chosen{background:#f8eddc0a}
+.days .chosen{color:var(--ink);font-weight:600}
+.tip{margin:0;font-size:14px}
 .bars i{width:min(46%,40px);background:var(--ember);border-radius:4px 4px 0 0;transform-origin:bottom;animation:grow .7s var(--ease) backwards;transition:opacity .2s,height .5s var(--ease)}
 .bars:has(.on) button:not(.on) i{opacity:.45}
 @keyframes grow{from{transform:scaleY(0)}}
@@ -368,6 +388,12 @@ nav.open{gap:4px}
 .tile,.tile:nth-child(n+4){grid-column:auto;border-left:0;border-top:1px solid var(--line);padding:16px 18px}
 .tile:last-child{grid-column:1/-1}
 .tile strong{font-size:28px}
+.ticket{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:4px 12px;padding:12px 0}
+.ticket .avatar{grid-row:1/3}
+.ticket em{grid-area:2/2}
+.ticket b{grid-area:1/3;min-width:0}
+.ticket>svg{grid-area:2/3;justify-self:end}
+.fave .red{padding:10px 16px}
 .track ol{font-size:13px}
 .plot{height:180px;margin-left:48px}.days{margin-left:48px;font-size:12px}
 .supply{grid-template-columns:1fr auto;gap:6px 12px}

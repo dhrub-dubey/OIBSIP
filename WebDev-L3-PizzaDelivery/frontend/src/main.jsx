@@ -13,6 +13,7 @@ import {money,sameRecipe,linesOf,isActive,cartSize,cartKey,addLine,savedCart,kee
 import Tracking,{Progress} from './Tracking'
 import Overview from './Overview'
 import Profile from './Profile'
+import Customer,{forgetCustomers} from './Customer'
 import {Loading,Skeleton,Empty,Paid} from './Bits'
 
 let config,customer
@@ -164,7 +165,8 @@ function App(){
  const [held,setHeld]=useState('')
  const [cart,setCart]=useState(savedCart),[editing,setEditing]=useState(null)
  const [paid,setPaid]=useState(null),[loaded,setLoaded]=useState(false)
- const [profile,setProfile]=useState(null),[overview,setOverview]=useState(null)
+ const [profile,setProfile]=useState(null),[overview,setOverview]=useState(null),[day,setDay]=useState(null)
+ const [focus,setFocus]=useState(null)
  const [filter,setFilter]=useState('all'),[limit,setLimit]=useState(10)
  useEffect(()=>keepCart(cart),[cart])
  const [team,setTeam]=useState(null),[toast,setToast]=useState('')
@@ -174,7 +176,7 @@ function App(){
  const admin=session?.role==='admin'
  const preview=!!session?.preview
  const [registrationEmail,setRegistrationEmail]=useState('')
- const go=target=>{setRegistrationEmail('');setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
+ const go=target=>{setRegistrationEmail('');setNav(false);setPage(target);setDay(null);setFocus(null);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
  const showMenu=()=>{
    if(page!=='menu')go('menu')
    setNav(false)
@@ -196,7 +198,7 @@ function App(){
        const result=await api((admin?'admin':'customer')+'/orders').catch(e=>{if(page==='orders')throw e})
        if(active&&result)track(result,m)
       }
-      if(admin&&page==='overview'){const o=await api('admin/overview');if(active)setOverview(o)}
+      if(admin&&page==='overview'){const o=await api('admin/overview'+(day?'?day='+day:''));if(active)setOverview(o)}
       if(admin&&page==='team'){const t=await api('admin/team');if(active)setTeam(t)}
      }catch(e){
        if(!active)return
@@ -213,7 +215,7 @@ function App(){
    const back=()=>{if(document.visibilityState==='visible')refresh(true)}
    document.addEventListener('visibilitychange',back)
    return ()=>{active=false;clearInterval(id);document.removeEventListener('visibilitychange',back)}
- },[page,session])
+ },[page,session,day])
  useEffect(()=>{
    setProfile(null)
    if(session?.role!=='user')return
@@ -292,6 +294,14 @@ function App(){
    setCart(line?addLine(cart.filter(l=>l!==line),picks,line.qty):addLine(cart,picks))
    setEditing(null);go('summary')
  }
+ function orderNow(r){
+   // Already in the cart means the customer only wants to check out.
+   if(!cart.some(l=>sameRecipe(l.picks,r.picks))){
+     if(cartSize(cart)>=MAX)return full()
+     setCart(addLine(cart,r.picks))
+   }
+   go('summary')
+ }
  const setQty=(line,qty)=>setCart(qty<1?cart.filter(l=>l!==line):cart.map(l=>l===line?{...l,qty}:l))
  function orderAgain(o){
    setCart(linesOf(o).reduce((next,l)=>addLine(next,l.picks,l.qty),cart));go('summary')
@@ -336,6 +346,7 @@ function App(){
    }
    sessionStorage.removeItem('forno-draft')
    if(!admin)setCart([])
+   forgetCustomers()
    sessionStorage.removeItem('forno');setSession(null);setOrders([]);setLoaded(false);setOverview(null);setPaid(null);setFilter('all');setTeam(null);setDraft(newPizza);setToast('');setAddress('');setHeld('');setPending(false);go('menu')
  }
  function auth(e){
@@ -453,7 +464,7 @@ function App(){
     {stockForm(i,n)}<button className="outline" disabled={busy} aria-label={'Add 50 '+x.name} onClick={()=>restock([i])}>+50</button></div>
  }
  const active=o=>admin?o.stage<2:isActive(o)
- const shown=orders.filter(o=>filter==='all'||active(o)===(filter==='active'))
+ const shown=focus?orders.filter(o=>o._id===focus):orders.filter(o=>filter==='all'||active(o)===(filter==='active'))
  // Orders still in progress are always listed. Finished ones come in batches.
  let finished=0
  const visible=shown.filter(o=>active(o)||finished++<limit)
@@ -535,8 +546,8 @@ function App(){
  {page==='success'&&paidOrder&&<section className="success"><Paid/><h2>Payment successful</h2><p>Order #{paidOrder._id.slice(-6)} · {paidOrder.title} · {money(paidOrder.total)}. The kitchen has it.</p>
   <div className="panel order"><Tracking order={paidOrder} stages={stages}/></div>
   <div className="split start"><button className="red" onClick={()=>go('orders')}>View my orders</button><button className="outline" onClick={showMenu}>Back to menu</button></div></section>}
- {page==='profile'&&(profile?<><h2>Profile</h2><Profile profile={profile} email={session?.email} recipes={recipes} busy={busy} save={saveProfile} fail={setError} onOrders={()=>go('orders')} onBuild={build} onMenu={showMenu}/></>:<Skeleton rows={2}/>)}
- {page==='overview'&&<><h2>Overview</h2>{overview?<Overview data={overview} stages={stages} go={go}/>:<Skeleton/>}</>}
+ {page==='profile'&&(profile?<><h2>Profile</h2><Profile profile={profile} email={session?.email} recipes={recipes} busy={busy} save={saveProfile} fail={setError} onOrders={()=>go('orders')} onOrder={orderNow} soldOut={r=>gone(r.picks).length>0} price={r=>money(cost(r.picks))} onMenu={showMenu}/></>:<Skeleton rows={2}/>)}
+ {page==='overview'&&<><h2>Overview</h2>{overview?<Overview data={overview} stages={stages} api={api} open={id=>{go('orders');setFocus(id)}} go={go} day={day} pick={setDay}/>:<Skeleton/>}</>}
  {authTitle[page]&&<form key={page} className="panel signin" onSubmit={auth}>
   <h2>{authTitle[page]}</h2>
   {config.supabase?.google&&['login','register'].includes(page)&&<button type="button" className="outline" disabled={busy} onClick={googleLogin}>Continue with Google</button>}
@@ -549,19 +560,21 @@ function App(){
   {page==='login'?<div className="split"><button type="button" onClick={()=>go('register')}>Register</button><button type="button" onClick={()=>go('forgot')}>Forgot password?</button></div>:<button type="button" onClick={()=>go('login')}>Customer sign in</button>}
   {page==='login'&&<p className="staff">Got a kitchen login by email? <button type="button" onClick={()=>go('admin')}>Kitchen sign in</button></p>}
  </form>}
- {page==='orders'&&<><h2>{admin?'Kitchen orders':'My orders'}</h2>
+ {page==='orders'&&<><h2>{focus?'Order #'+focus.slice(-6):admin?'Kitchen orders':'My orders'}</h2>
+ {focus&&<div className="split start back"><button onClick={()=>go('overview')}><ArrowLeft size={16}/> Back to overview</button><button onClick={()=>setFocus(null)}>All orders</button></div>}
+ {focus&&loaded&&!shown.length&&<p>This order is no longer available.</p>}
  {!preview&&alerts==='default'&&<section className="panel order alerts"><p>{admin?'Hear about new orders':'Hear when your pizza moves along'}, even while you’re on another tab.</p><button className="outline" onClick={allowAlerts}>Turn on notifications</button></section>}
  {!preview&&alerts==='denied'&&<p>Notifications are blocked. To allow them, use the icon beside the web address.</p>}
  {!loaded&&<Skeleton/>}
  {loaded&&!orders.length&&(admin?<Empty title="No orders yet"><p>New orders appear here the moment they are paid.</p></Empty>:<Empty title="No orders yet"><p>Your first pizza is a few taps away.</p><button className="red" onClick={showMenu}>See the menu</button></Empty>)}
- {loaded&&orders.length>0&&<div className="filters" role="group" aria-label="Filter orders">{[['all','All'],['active',admin?'To do':'Active'],['past',admin?'Sent':'Past']].map(([id,name])=><button key={id} className={'chip '+(filter===id?'active':'')} aria-pressed={filter===id} onClick={()=>{setFilter(id);setLimit(10)}}>{name} · {id==='all'?orders.length:orders.filter(o=>active(o)===(id==='active')).length}</button>)}</div>}
- {loaded&&orders.length>0&&!shown.length&&<p>{filter==='active'?'Nothing in progress right now.':'No finished orders yet.'}</p>}
+ {loaded&&!focus&&orders.length>0&&<div className="filters" role="group" aria-label="Filter orders">{[['all','All'],['active',admin?'To do':'Active'],['past',admin?'Sent':'Past']].map(([id,name])=><button key={id} className={'chip '+(filter===id?'active':'')} aria-pressed={filter===id} onClick={()=>{setFilter(id);setLimit(10)}}>{name} · {id==='all'?orders.length:orders.filter(o=>active(o)===(id==='active')).length}</button>)}</div>}
+ {loaded&&!focus&&orders.length>0&&!shown.length&&<p>{filter==='active'?'Nothing in progress right now.':'No finished orders yet.'}</p>}
  {loaded&&visible.map(o=><section className="panel order" key={o._id}>
   <small>#{o._id.slice(-6)} · {new Date(o.created).toLocaleString()}</small>
   <h3 className="split">{o.title||title(o.picks)}<span>{money(o.total)}</span></h3>
   {linesOf(o).map((l,i)=><div key={i} className="row"><div className="thumb"><Pizza picks={l.picks} size={140}/></div><div>{(o.lines?.length>1||l.qty>1)&&<strong>{l.qty} × {l.title||title(l.picks)}</strong>}<p>{describe(l.picks)}</p></div>
    {!admin&&<button onClick={()=>build(l.picks)}>Customise</button>}</div>)}
-  <p>{admin&&(o.contact||o.owner)+' · '}{o.address}</p>
+  {admin?<div className="row customer"><Customer order={o} api={api}>{name=><div>{name&&<strong>{name}</strong>}<p>{o.contact||o.owner}</p><p>{o.address}</p></div>}</Customer></div>:<p>{o.address}</p>}
   {admin?<Progress order={o} stages={stages}/>:<Tracking order={o} stages={stages}/>}
   {admin&&o.stage<2&&<button disabled={busy} className="red" onClick={()=>run(async()=>{await api('admin/status/'+o._id,{stage:o.stage+1});await reload.current()})}>Move to {stages[o.stage+1]}</button>}
   {!admin&&<div className="split start"><button className="outline" onClick={()=>orderAgain(o)}><RotateCcw size={16}/> Order again</button><button disabled={busy} onClick={()=>run(async()=>{const {downloadReceipt}=await import('./receipt');await downloadReceipt(o,items)})}><Download size={16}/> Receipt</button></div>}

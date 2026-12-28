@@ -387,13 +387,13 @@ test('cart orders, restocking, overview and profiles',async t=>{
   assert.equal((await call('menu')).counts[0],51)
 
   const before=await call('admin/overview',null,admin)
-  assert.deepEqual([before.today.orders,before.today.revenue,before.preparing],[0,0,0])
+  assert.deepEqual([before.totals.orders,before.totals.revenue,before.preparing],[0,0,0])
   const paid=await call('customer/confirm/'+order._id,{success:true},ann)
   assert.equal(paid.times.length,1)
   await call('admin/overview',null,ann,403)
   await call('admin/stock',{id:3,value:2},admin)
   let now=await call('admin/overview',null,admin)
-  assert.deepEqual([now.today.orders,now.today.revenue,now.preparing,now.dispatched,now.low],[1,total,1,0,1])
+  assert.deepEqual([now.totals.orders,now.totals.revenue,now.preparing,now.dispatched,now.low],[1,total,1,0,1])
   assert.deepEqual(now.popular.map(p=>[p.title,p.qty]),[['Margherita',2],['Garden Verde',1]])
   assert.equal(now.recent[0].title,'3 pizzas')
   for(const stage of [1,2])await call('admin/status/'+order._id,{stage},admin)
@@ -409,6 +409,14 @@ test('cart orders, restocking, overview and profiles',async t=>{
   assert.deepEqual(await call('customer/profile',profile,ann),{...profile,name:'Ann',addresses:[address]})
   assert.equal((await call('customer/profile',null,ann)).name,'Ann')
   assert.equal((await call('customer/profile',null,bob)).name,'')
+  // The kitchen gets the name and photo with an order, and nothing else from the profile.
+  assert.deepEqual(await call('admin/customer/'+order._id,null,admin),{name:'Ann',photo:''})
+  await call('admin/customer/'+order._id,null,bob,403)
+  await call('admin/customer/nope',null,admin,404)
+  const month=await call('admin/history?period=this-month&limit=1',null,admin)
+  assert.deepEqual([month.count,month.revenue,month.orders.length],[1,total,1])
+  await call('admin/history?period=this-month',null,ann,403)
+  await call('admin/history?period=constructor',null,admin,400)
 })
 
 test('overview groups sales by day in Indian time',()=>{
@@ -417,5 +425,16 @@ test('overview groups sales by day in Indian time',()=>{
   const order=(iso,total,stage=2)=>({_id:iso,created:Date.parse(iso),total,stage,title:'A',picks:[0,5,10]})
   const o=overview([order('2026-12-28T18:00:00Z',100),order('2026-12-28T19:00:00Z',200,0),order('2026-12-22T18:29:00Z',9),order('2026-12-22T18:31:00Z',7)],{counts:[5,50],threshold:20},x=>x.title,now)
   assert.deepEqual(o.days.map(d=>d.revenue),[7,0,0,0,0,100,200])
-  assert.deepEqual([o.today.orders,o.preparing,o.low],[1,1,1])
+  assert.deepEqual([o.totals.orders,o.preparing,o.low],[1,1,1])
+  const past3=['2026-12-31T19:00:00Z','2026-12-31T18:00:00Z','2026-11-30T18:31:00Z','2026-11-30T18:29:00Z','2026-10-14T18:31:00Z','2026-10-14T18:29:00Z','2025-12-31T18:31:00Z','2025-12-31T18:29:00Z','2024-12-31T18:29:00Z'].map(d=>order(d,1))
+  const count=(period,when)=>overview.history(past3,x=>x.title,period,2,Date.parse(when)).count
+  assert.deepEqual(['this-month','last-month','3-months','this-year','last-year'].map(p=>count(p,'2027-01-15T06:00:00Z')),[1,2,5,1,6])
+  assert.equal(overview.history(past3,x=>x.title,'last-year',2,Date.parse('2027-01-15T06:00:00Z')).orders.length,2)
+  const list=[order('2026-12-28T18:00:00Z',100),{...order('2026-12-28T17:00:00Z',50,1),title:'B'},order('2026-12-28T19:00:00Z',200,0)]
+  const at=day=>overview(list,{counts:[5,50],threshold:20},x=>x.title,now,day)
+  const past=at(at().days[5].date)
+  assert.deepEqual([past.totals.orders,past.totals.revenue,past.preparing,past.dispatched],[2,150,1,1])
+  assert.deepEqual([past.popular.map(p=>p.title),past.recent.map(r=>r.total)],[['A','B'],[100,50]])
+  // An unknown day falls back to today and the week.
+  for(const bad of [NaN,1,undefined])assert.deepEqual([at(bad).day,at(bad).totals.revenue,at(bad).recent.length],[null,200,3])
 })
