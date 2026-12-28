@@ -19,7 +19,9 @@ test('customer, payment, inventory, kitchen and reset',async t=>{
     return data
   }
   const user={email:'customer@example.test',password:'Hello12345'}
+  assert.equal((await call('auth/login-help',{email:user.email})).next,'register')
   const account=await call('auth/register',user)
+  assert.equal((await call('auth/login-help',{email:user.email})).next,'retry')
   await call('auth/login',user,'',400)
   await call('auth/verify',{code:account.link.split('=')[1]})
   const {token}=await call('auth/login',user)
@@ -53,6 +55,37 @@ test('customer, payment, inventory, kitchen and reset',async t=>{
   await call('auth/login',{...user,password:'Changed123'})
 })
 
+test('login help redirects only confirmed missing accounts and handles linked Google identities',async t=>{
+  const provider=require('node:http').createServer((req,res)=>{
+    const url=new URL(req.url,'http://localhost')
+    const email=url.searchParams.get('filter')
+    if(url.pathname!=='/auth/v1/admin/users'||req.headers.apikey!=='sb_secret_example'||email==='offline@example.test'){
+      res.statusCode=503
+      return res.end()
+    }
+    const rows={
+      'linked@example.test':[{email,identities:[{provider:'email'},{provider:'google'}]}],
+      'password@example.test':[{email,app_metadata:{providers:['email']}}],
+      'partial@example.test':[{email:'otherpartial@example.test',app_metadata:{providers:['google']}}]
+    }
+    res.end(JSON.stringify({users:rows[email]||[]}))
+  }).listen(0,'127.0.0.1')
+  await once(provider,'listening')
+  t.after(()=>provider.close())
+  const {server}=await start(true,0,{supabase:{
+    SUPABASE_URL:'http://127.0.0.1:'+provider.address().port,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_example',
+    SUPABASE_SECRET_KEY:'sb_secret_example',SUPABASE_GOOGLE:'false'
+  }})
+  await once(server,'listening')
+  t.after(()=>server.close())
+  const base='http://127.0.0.1:'+server.address().port+'/api/'
+  assert.ok(!(await (await fetch(base+'config')).text()).includes('sb_secret_example'))
+  const help=email=>fetch(base+'auth/login-help',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})})
+  for(const [name,next] of Object.entries({new:'register',Linked:'google',password:'retry',partial:'retry',offline:'retry'})){
+    assert.deepEqual(await (await help(name+'@example.test')).json(),{next})
+  }
+  assert.equal((await help('again@example.test')).status,429)
+})
 test('Supabase customers use verified IDs and cannot access kitchen routes',async t=>{
   const provider=require('node:http').createServer((req,res)=>{
     res.setHeader('Content-Type','application/json')
@@ -81,6 +114,7 @@ test('Supabase customers use verified IDs and cannot access kitchen routes',asyn
     return response.json()
   }
   assert.equal((await call('config','first')).supabase.google,true)
+  assert.deepEqual(await call('auth/login-help','first',{email:'unknown@example.test'}),{next:'retry'})
   await call('auth/register','first',{},403)
   await call('admin/orders','first',null,403)
   await call('customer/orders','pending',null,401)

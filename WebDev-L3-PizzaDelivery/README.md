@@ -65,6 +65,8 @@ npm.cmd run check tests MongoDB, email sign-in, Razorpay and Supabase without pr
 
 ## Deploy on Render
 
+Optional sign-in guidance uses a server-only Supabase secret key (`sb_secret_…`). Set `SUPABASE_SECRET_KEY` in the Render service environment only if you accept that visitors can infer account membership and Google linkage. Never commit it or put it in the frontend. After a failed password login, the server checks the Supabase Auth directory. A missing account opens registration with the email filled in. A linked Google account gets a sign-in suggestion. Without the key or if the lookup fails, the form stays on sign-in with general guidance.
+
 render.yaml in the repository root describes one free web service that serves the React build and the API. Create it in Render as a Blueprint from the GitHub repository and enter the secret values when asked.
 
 - Use an Atlas database and allow the host in Atlas Network Access.

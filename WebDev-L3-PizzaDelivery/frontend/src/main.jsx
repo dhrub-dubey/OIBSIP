@@ -95,7 +95,7 @@ async function notify(title,body,tag,stay,open){
 async function api(path,body){
  const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:await bearer()},body:body&&JSON.stringify(body)})
  const data=await response.json()
- if(!response.ok)throw Error(data.error||'Request failed')
+ if(!response.ok)throw Object.assign(Error(data.error||'Request failed'),{status:response.status})
  return data
 }
 async function checkout(order,email){
@@ -163,7 +163,8 @@ function App(){
  const [alerts,setAlerts]=useState(alertState)
  const reload=useRef(()=>{}),seen=useRef({})
  const admin=session?.role==='admin'
- const go=target=>{setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
+ const [registrationEmail,setRegistrationEmail]=useState('')
+ const go=target=>{setRegistrationEmail('');setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
  const showMenu=()=>{
    if(page!=='menu')go('menu')
    setNav(false)
@@ -281,11 +282,26 @@ function App(){
  }
  function auth(e){
    e.preventDefault()
-   const fields=Object.fromEntries(new FormData(e.currentTarget))
+   const form=e.currentTarget
+   const fields=Object.fromEntries(new FormData(form))
+   async function loginHelp(error){
+     if(page!=='login'||(customer?error.code!=='invalid_credentials':error.status!==401))throw error
+     const {next}=await api('auth/login-help',{email:fields.email}).catch(()=>({}))
+     if(!form.isConnected||form.elements.email.value!==fields.email)return
+     if(next==='register'){
+       go('register');setRegistrationEmail(fields.email)
+       setNotice('No account found for this email. Register below to create one.')
+     }else if(next==='google'&&config.supabase?.google){
+       setNotice('This email is linked to Google. Choose “Continue with Google” to sign in.')
+     }else{
+       setError('Check your email and password.'+(config.supabase?.google?' If you signed up with Google, choose “Continue with Google”.':'')+' New here? Choose Register.')
+     }
+   }
    run(async()=>{
      if(customer&&page!=='admin'){
        if(['register','reset'].includes(page)&&!/[0-9]/.test(fields.password))throw Error('Include a number in your password')
-       const result=await customer.submit(page,fields)
+       let result
+       try{result=await customer.submit(page,fields)}catch(error){return loginHelp(error)}
        if(page==='reset'){
          const {error}=await customer.auth.signOut()
          if(error)throw error
@@ -295,7 +311,8 @@ function App(){
        }
        return
      }
-     const data=await api('auth/'+page,{...fields,code})
+     let data
+     try{data=await api('auth/'+page,{...fields,code})}catch(error){return loginHelp(error)}
      history.replaceState(null,'',location.pathname)
      if(data.token){
        sessionStorage.setItem('forno',JSON.stringify(data));setSession(data)
@@ -431,7 +448,7 @@ function App(){
   <h2>{authTitle[page]}</h2>
   {config.supabase?.google&&['login','register'].includes(page)&&<button type="button" className="outline" disabled={busy} onClick={googleLogin}>Continue with Google</button>}
   {link&&<p><a href={link} onClick={e=>{e.preventDefault();location.assign(link);location.reload()}}>Open demo email link</a></p>}
-  {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" required/></label>}
+  {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" defaultValue={registrationEmail} required/></label>}
   {!['forgot','verify'].includes(page)&&<Password/>}
   {['reset','register'].includes(page)&&<p>Use at least 8 characters including a number.</p>}
   {page==='admin'&&demo&&<p>Demo login · admin@forno.test / FornoDemo123!</p>}

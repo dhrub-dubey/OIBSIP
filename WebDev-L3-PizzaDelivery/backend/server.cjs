@@ -85,6 +85,33 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.get('/api/menu',async(req,res)=>res.json(await menu(false)))
   // The kitchen also sees hidden pizzas.
   app.get('/api/admin/menu',async(req,res)=>res.json(await menu(true)))
+  app.post('/api/auth/login-help',async(req,res)=>{
+    const email=String(req.body?.email||'').trim().toLowerCase()
+    ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
+    const bucket='help:'+req.ip
+    attempts.set(bucket,(attempts.get(bucket)||0)+1)
+    ensure(attempts.get(bucket)<=5,'Try again in a minute',429)
+    const fallback={next:'retry'}
+    if(email===svc.admin||await db(t=>t.get('staff',email)))return res.json(fallback)
+    if(!auth)return res.json(await db(t=>t.get('users',email))?fallback:{next:'register'})
+    const secret=supabase.SUPABASE_SECRET_KEY
+    if(!secret?.startsWith('sb_secret_')||email.includes('\\'))return res.json(fallback)
+    try{
+      const endpoint=new URL('auth/v1/admin/users',url.replace(/\/?$/,'/'))
+      endpoint.searchParams.set('filter',email)
+      endpoint.searchParams.set('per_page','50')
+      const response=await fetch(endpoint,{headers:{apikey:secret},signal:AbortSignal.timeout(3500)})
+      if(!response.ok)return res.json(fallback)
+      const {users}=await response.json()
+      if(!Array.isArray(users))return res.json(fallback)
+      // Supabase also matches partial emails and names. Only an empty result proves absence.
+      if(!users.length)return res.json({next:'register'})
+      const user=users.find(u=>u.email?.toLowerCase()===email)
+      const google=user?.identities?.some(i=>i.provider==='google')||
+        user?.app_metadata?.providers?.includes('google')||user?.app_metadata?.provider==='google'
+      return res.json(google?{next:'google'}:fallback)
+    }catch{return res.json(fallback)}
+  })
   app.post('/api/auth/:action',async(req,res)=>{
     const {action}=req.params
     ensure(!auth||action==='admin','Use Supabase sign in',403)
