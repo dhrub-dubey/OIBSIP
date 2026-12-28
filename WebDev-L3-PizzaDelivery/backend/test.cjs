@@ -344,3 +344,78 @@ test('kitchen pizzas: names, prices, ordering and permissions',async t=>{
   await call('admin/pizza',{id:added.id,...pizza},admin,404)
   assert.equal((await call('customer/orders',null,customer))[0].title,'Mexican Fiesta')
 })
+
+test('cart orders, restocking, overview and profiles',async t=>{
+  const {server}=await start(true,0)
+  t.after(()=>server.close())
+  await once(server,'listening')
+  async function call(path,body,token='',status=200){
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{method:body?'POST':'GET',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(4000)})
+    const data=await res.json()
+    assert.equal(res.status,status,path+' '+JSON.stringify(data))
+    return data
+  }
+  const join=async email=>{
+    const user={email,password:'Hello12345'}
+    await call('auth/verify',{code:(await call('auth/register',user)).link.split('=')[1]})
+    return (await call('auth/login',user)).token
+  }
+  const [ann,bob]=[await join('ann@example.test'),await join('bob@example.test')]
+  const admin=(await call('auth/admin',{email:'admin@forno.test',password:'FornoDemo123!'})).token
+  const address='Demo street, Kolkata'
+  const [plain,verde]=recipes
+  const lines=[{picks:plain.picks,qty:2},{picks:verde.picks,qty:1}]
+  const total=quote(plain.picks)*2+quote(verde.picks)
+  for(const bad of [[],[{picks:plain.picks,qty:0}],[{picks:plain.picks,qty:21}],[{picks:plain.picks,qty:1.5}],[{picks:plain.picks,qty:11},{picks:verde.picks,qty:10}],[{picks:[0,5],qty:1}],[null],'x'])
+    await call('customer/order',{lines:bad,address},ann,400)
+  await call('customer/order',{lines,address,shown:1},ann,409)
+  const order=await call('customer/order',{lines,address,shown:total},ann)
+  assert.deepEqual([order.total,order.title,order.lines.map(l=>l.qty)],[total,'3 pizzas',[2,1]])
+  // Every pizza in the cart takes its ingredients. The same cart in another order is one reservation.
+  const counts=(await call('menu')).counts
+  assert.deepEqual([counts[0],counts[1],counts[5],counts[21]],[48,49,48,47])
+  assert.equal((await call('customer/order',{lines:[...lines].reverse(),address,shown:total},ann))._id,order._id)
+  assert.equal((await call('menu')).counts[0],48)
+  // Stock must cover the whole cart, and a refused cart takes nothing.
+  await call('admin/stock',{id:0,value:1},admin)
+  await call('customer/order',{lines:[{picks:verde.picks,qty:1},{picks:plain.picks,qty:2}],address},bob,409)
+  assert.deepEqual([0,1].map(i=>counts[i]).at(1),(await call('menu')).counts[1])
+  await call('admin/stock',{id:0,value:50,add:true},ann,403)
+  await call('admin/stock',{id:'threshold',value:50,add:true},admin,400)
+  await call('admin/stock',{id:0,value:50,add:true},admin)
+  assert.equal((await call('menu')).counts[0],51)
+
+  const before=await call('admin/overview',null,admin)
+  assert.deepEqual([before.today.orders,before.today.revenue,before.preparing],[0,0,0])
+  const paid=await call('customer/confirm/'+order._id,{success:true},ann)
+  assert.equal(paid.times.length,1)
+  await call('admin/overview',null,ann,403)
+  await call('admin/stock',{id:3,value:2},admin)
+  let now=await call('admin/overview',null,admin)
+  assert.deepEqual([now.today.orders,now.today.revenue,now.preparing,now.dispatched,now.low],[1,total,1,0,1])
+  assert.deepEqual(now.popular.map(p=>[p.title,p.qty]),[['Margherita',2],['Garden Verde',1]])
+  assert.equal(now.recent[0].title,'3 pizzas')
+  for(const stage of [1,2])await call('admin/status/'+order._id,{stage},admin)
+  now=await call('admin/overview',null,admin)
+  assert.deepEqual([now.preparing,now.dispatched],[0,1])
+  const [mine]=await call('customer/orders',null,ann)
+  assert.ok(mine.times.length===3&&mine.times[0]<=mine.times[1]&&mine.times[1]<=mine.times[2])
+
+  const profile={name:' Ann ',photo:'',addresses:[address,address],favourites:['house-1'],notifications:false}
+  await call('customer/profile',profile,'',401)
+  for(const bad of [{name:'x'.repeat(61)},{photo:'https://example.test/a.jpg'},{photo:'data:image/svg+xml;base64,AAAA'},{addresses:['short']},{addresses:Array(6).fill(address)},{favourites:['<b>']},{notifications:'no'}])
+    await call('customer/profile',{...profile,...bad},ann,400)
+  assert.deepEqual(await call('customer/profile',profile,ann),{...profile,name:'Ann',addresses:[address]})
+  assert.equal((await call('customer/profile',null,ann)).name,'Ann')
+  assert.equal((await call('customer/profile',null,bob)).name,'')
+})
+
+test('overview groups sales by day in Indian time',()=>{
+  const overview=require('./overview.cjs')
+  const now=Date.parse('2026-12-28T20:00:00Z') // 1:30 am on the 29th in India
+  const order=(iso,total,stage=2)=>({_id:iso,created:Date.parse(iso),total,stage,title:'A',picks:[0,5,10]})
+  const o=overview([order('2026-12-28T18:00:00Z',100),order('2026-12-28T19:00:00Z',200,0),order('2026-12-22T18:29:00Z',9),order('2026-12-22T18:31:00Z',7)],{counts:[5,50],threshold:20},x=>x.title,now)
+  assert.deepEqual(o.days.map(d=>d.revenue),[7,0,0,0,0,100,200])
+  assert.deepEqual([o.today.orders,o.preparing,o.low],[1,1,1])
+})

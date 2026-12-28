@@ -51,7 +51,7 @@ function lowStock({counts,threshold},fresh,url){
 
 function newOrder(order,url){
   const total='₹'+order.total
-  const names=order.picks.map(id=>items[id].name)
+  const names=order.lines?order.lines.map(line=>line.qty+' × '+line.title+' — '+line.picks.map(id=>items[id].name).join(', ')):order.picks.map(id=>items[id].name)
   const name=order.title||find(recipes,order.picks)?.title||'Custom pizza'
   const subject='Forno | New order: '+name+' ('+total+')'
   const summary='Order #'+order._id.slice(-6)+' is paid and ready for the kitchen.'

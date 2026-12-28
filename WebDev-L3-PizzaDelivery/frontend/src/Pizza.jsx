@@ -102,9 +102,9 @@ export function Swatch({id}){
   return <Layer id={id} size={72} view={580} draw={draw} className="swatch"/>
 }
 // Finished pizza on a single canvas.
-export default function Pizza({picks}){
+export default function Pizza({picks,size=600}){
   const [base,s,c,...veg]=picks
-  return <Layer id={picks.join()} role="img" aria-hidden={undefined} aria-label="Pizza preview" className="pizza"
+  return <Layer id={picks.join()} size={size} role="img" aria-hidden={undefined} aria-label="Pizza preview" className="pizza"
     draw={ctx=>{crust(ctx,base);sauce(ctx,s,base);cheese(ctx,c,base);veg.forEach(id=>toppings(ctx,id))}}/>
 }
 // Builder preview. Layers above the current step wait off the pizza, then drop on.

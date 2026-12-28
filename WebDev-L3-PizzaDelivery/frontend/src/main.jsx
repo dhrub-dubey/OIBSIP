@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Pizza as Logo, ShoppingBag, UserRound, ArrowRight, Plus, Check, ArrowLeft, Menu as Bars, Eye, EyeOff} from 'lucide-react'
+import {Pizza as Logo, ShoppingBag, UserRound, ArrowRight, Plus, Check, ArrowLeft, Menu as Bars, Eye, EyeOff, Heart, Minus, ShoppingCart, Download, RotateCcw} from 'lucide-react'
 import Pizza,{LivePizza,Swatch} from './Pizza'
 import Story from './Story'
 import oven from './photos/oven.webp'
@@ -9,6 +9,11 @@ import flour from './photos/flour.webp'
 import './style.css'
 import {customerAuth} from './auth'
 import {suggestNames} from './names'
+import {money,sameRecipe,linesOf,isActive,cartSize,cartKey,addLine,savedCart,keepCart,MAX} from './shop'
+import Tracking,{Progress} from './Tracking'
+import Overview from './Overview'
+import Profile from './Profile'
+import {Loading,Skeleton,Empty,Paid} from './Bits'
 
 let config,customer
 const callback=new URLSearchParams(location.hash.slice(1))
@@ -17,10 +22,9 @@ const failedAuth=[query,callback].find(params=>params.has('error')||params.has('
 const recovery=callback.get('type')==='recovery'
 const saved=()=>JSON.parse(sessionStorage.getItem('forno')||'null')
 
-const money=n=>'₹'+n
 const groups=['Base','Sauce','Cheese','Vegetables']
 const blank=[0,5,10]
-const listed=(recipes,ids)=>recipes.find(r=>r.picks.length===ids.length&&r.picks.every(id=>ids.includes(id)))
+const listed=(recipes,ids)=>recipes.find(r=>sameRecipe(r.picks,ids))
 const nameOf=(recipes,ids)=>listed(recipes,ids)?.title||'Custom pizza'
 // The kitchen's menu includes hidden pizzas. An expired kitchen session still gets the public one.
 const loadMenu=admin=>admin?api('admin/menu').catch(e=>{if(saved()?.preview)throw e;return api('menu')}):api('menu')
@@ -145,11 +149,11 @@ function App(){
          if(draft){
            sessionStorage.removeItem('forno-draft')
            const order=JSON.parse(draft)
-           setAddress(order.address);setPicks(order.picks);setStep(3);setPending(false);go('summary')
+           setAddress(order.address);setPending(false);go('summary')
          }else if(!repeat)go('menu')
        }
      }else if(saved()?.role==='user'){
-       sessionStorage.removeItem('forno');setSession(null);setOrders([]);if(!failedAuth||event!=='INITIAL_SESSION')go('login')
+       sessionStorage.removeItem('forno');setSession(null);setOrders([]);setLoaded(false);if(!failedAuth||event!=='INITIAL_SESSION')go('login')
      }
    })
    return ()=>data.subscription.unsubscribe()
@@ -158,6 +162,11 @@ function App(){
  const [pending,setPending]=useState(false),[link,setLink]=useState('')
  const [address,setAddress]=useState(''),[nav,setNav]=useState(false)
  const [held,setHeld]=useState('')
+ const [cart,setCart]=useState(savedCart),[editing,setEditing]=useState(null)
+ const [paid,setPaid]=useState(null),[loaded,setLoaded]=useState(false)
+ const [profile,setProfile]=useState(null),[overview,setOverview]=useState(null)
+ const [filter,setFilter]=useState('all'),[limit,setLimit]=useState(10)
+ useEffect(()=>keepCart(cart),[cart])
  const [team,setTeam]=useState(null),[toast,setToast]=useState('')
  const [draft,setDraft]=useState(newPizza)
  const [alerts,setAlerts]=useState(alertState)
@@ -183,10 +192,11 @@ function App(){
      try{
       const m=await loadMenu(admin)
       if(active)setMenu(m)
-      if(session&&(all||page==='orders')){
+      if(session&&(all||['orders','success'].includes(page))){
        const result=await api((admin?'admin':'customer')+'/orders').catch(e=>{if(page==='orders')throw e})
        if(active&&result)track(result,m)
       }
+      if(admin&&page==='overview'){const o=await api('admin/overview');if(active)setOverview(o)}
       if(admin&&page==='team'){const t=await api('admin/team');if(active)setTeam(t)}
      }catch(e){
        if(!active)return
@@ -204,6 +214,13 @@ function App(){
    document.addEventListener('visibilitychange',back)
    return ()=>{active=false;clearInterval(id);document.removeEventListener('visibilitychange',back)}
  },[page,session])
+ useEffect(()=>{
+   setProfile(null)
+   if(session?.role!=='user')return
+   let active=true
+   api('customer/profile').then(p=>{if(active){setProfile(p);setAddress(a=>a||p.addresses[0]||'')}}).catch(()=>{})
+   return ()=>{active=false}
+ },[session])
  useEffect(()=>session&&!preview?listen(admin?'admin':'customer',()=>reload.current()):undefined,[session])
  useEffect(()=>{
    // On the menu a notice floats over the page, so it clears itself.
@@ -240,16 +257,16 @@ function App(){
    const old=seen.current.who===who?seen.current.stage:null
    // A late reply must not move an order back and announce it twice.
    seen.current={who,stage:{...old,...Object.fromEntries(list.map(o=>[o._id,Math.max(o.stage,old?.[o._id]??0)]))}}
-   setOrders(list.sort((a,b)=>b.created-a.created))
+   setOrders(list.sort((a,b)=>b.created-a.created));setLoaded(true)
    if(!old)return
    for(const o of list.filter(o=>admin?!(o._id in old):o.stage>old[o._id])){
      const name=o.title||nameOf(recipes,o.picks)
-     const text=admin?'New order: '+name+' · '+money(o.total):'Your '+name+' is now: '+stages[o.stage]
+     const text=admin?'New order: '+name+' · '+money(o.total):'Your '+(/^\d+ pizzas$/.test(name)?'order':name)+' is now: '+stages[o.stage]
      setToast(text)
      notify(admin?'New order':'Order update',admin?name+' · '+money(o.total):text,'forno-'+(admin?'new-':'')+o._id,admin,()=>go('orders'))
    }
  }
- if(!menu)return <main className="wrap plain">{error||'Warming the oven…'}</main>
+ if(!menu)return <Loading text={error||undefined}/>
  const {items,counts,recipes,stages,demo}=menu
  const sum=ids=>ids.reduce((total,i)=>total+items[i].price,0)
  // A kitchen price covers that pizza exactly as listed.
@@ -257,10 +274,39 @@ function App(){
  const describe=ids=>ids.map(i=>items[i].name).join(' · ')
  const title=ids=>nameOf(recipes,ids)
  const onMenu=recipes.filter(r=>!r.hidden).length
- const recipeKey=[...picks].sort((a,b)=>a-b).join()
+ const lowCount=counts.filter(n=>n<menu.threshold).length
+ const gone=ids=>ids.filter(i=>!counts[i])
+ const cartTotal=cart.reduce((n,l)=>n+cost(l.picks)*l.qty,0)
  // Stock already reserved by this customer must not block their own retry.
- const soldOut=held===recipeKey?[]:picks.filter(i=>!counts[i])
- function build(ids=blank){setPicks(ids);setStep(0);go('build')}
+ const short=held===cartKey(cart)?[]:items.flatMap((_,i)=>cart.reduce((n,l)=>n+(l.picks.includes(i)?l.qty:0),0)>counts[i]?[i]:[])
+ // Editing holds the place of the cart line being changed.
+ function build(ids=blank,line=null){setPicks(ids);setStep(0);setEditing(line);go('build')}
+ const full=()=>setNotice('Your cart is full. One order can have up to '+MAX+' pizzas.')
+ function quickAdd(r){
+   if(cartSize(cart)>=MAX)return full()
+   setCart(addLine(cart,r.picks));setError('');setNotice(r.title+' is in your cart')
+ }
+ function finishPizza(){
+   const line=cart[editing]
+   if(!line&&cartSize(cart)>=MAX)return full()
+   setCart(line?addLine(cart.filter(l=>l!==line),picks,line.qty):addLine(cart,picks))
+   setEditing(null);go('summary')
+ }
+ const setQty=(line,qty)=>setCart(qty<1?cart.filter(l=>l!==line):cart.map(l=>l===line?{...l,qty}:l))
+ function orderAgain(o){
+   setCart(linesOf(o).reduce((next,l)=>addLine(next,l.picks,l.qty),cart));go('summary')
+ }
+ async function saveProfile(change,message){
+   let ok=false
+   await run(async()=>{setProfile(await api('customer/profile',{...profile,...change}));setNotice(message);ok=true})
+   return ok
+ }
+ function favourite(r){
+   if(!session)return go('login')
+   if(!profile)return
+   const on=profile.favourites.includes(r.id)
+   saveProfile({favourites:on?profile.favourites.filter(id=>id!==r.id):[...profile.favourites,r.id].slice(-40)},r.title+(on?' removed from favourites':' saved to favourites'))
+ }
  function select(id){
    if(step<3)setPicks(picks.map((x,i)=>i===step?id:x))
    else setPicks(picks.includes(id)?picks.filter(x=>x!==id):[...picks,id])
@@ -289,7 +335,8 @@ function App(){
      if(error){setError(error.message);return}
    }
    sessionStorage.removeItem('forno-draft')
-   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setTeam(null);setDraft(newPizza);setToast('');setAddress('');setHeld('');setPending(false);go('menu')
+   if(!admin)setCart([])
+   sessionStorage.removeItem('forno');setSession(null);setOrders([]);setLoaded(false);setOverview(null);setPaid(null);setFilter('all');setTeam(null);setDraft(newPizza);setToast('');setAddress('');setHeld('');setPending(false);go('menu')
  }
  function auth(e){
    e.preventDefault()
@@ -336,15 +383,15 @@ function App(){
  }
  function pay(){
    if(!session){
-     if(customer)sessionStorage.setItem('forno-draft',JSON.stringify({picks,address}))
+     if(customer)sessionStorage.setItem('forno-draft',JSON.stringify({address}))
      setPending(true);go('login');return}
    run(async()=>{
      setHeld('')
-     const order=await api('customer/order',{picks,address,shown:cost(picks)}).catch(e=>{reload.current();throw e})
-     setHeld(recipeKey)
+     const order=await api('customer/order',{lines:cart,address,shown:cartTotal}).catch(e=>{reload.current();throw e})
+     setHeld(cartKey(cart))
      const proof=demo?{success:true}:await checkout(order,session.email)
      const result=await api('customer/confirm/'+order._id,proof)
-     setHeld('');setOrders([result]);go('orders')
+     setHeld('');setCart([]);setPaid(result);setOrders([result,...orders]);go('success')
    })
  }
  const invite=email=>run(async()=>{
@@ -392,20 +439,37 @@ function App(){
    const value=Number(new FormData(e.currentTarget).get('value'))
    run(async()=>{await api('admin/stock',{id,value});setMenu(await loadMenu(true));setNotice('Inventory updated')})
  }
+ const restock=ids=>run(async()=>{
+   for(const id of ids)await api('admin/stock',{id,value:50,add:true})
+   setMenu(await loadMenu(true));setNotice(ids.length===1?'Added 50 '+items[ids[0]].name:'Added 50 to '+ids.length+' ingredients')
+ })
  const stockForm=(id,value)=><form className="stock" key={id+'-'+value} onSubmit={e=>editStock(e,id)}>
-   <span>{id==='threshold'?'Low stock threshold':items[id].name}</span>
-   <input aria-label={id==='threshold'?'Threshold':items[id].name} required name="value" min="0" max="9999" type="number" defaultValue={value}/>
+   <input aria-label={id==='threshold'?'Low stock threshold':items[id].name+' in stock'} required name="value" min="0" max="9999" type="number" defaultValue={value}/>
    <button disabled={busy}>Save</button></form>
+ const stockRow=(x,i)=>{
+   const n=counts[i],level=!n?'out':n<menu.threshold?'low':n<menu.threshold*1.5?'near':'good'
+   return <div key={i} className={'supply '+level}><span>{x.name}<small>{{out:'Sold out',low:'Low',near:'Getting low',good:'In stock'}[level]}</small></span>
+    <div className="gauge" role="img" aria-label={n+' left'}><i style={{width:Math.min(100,n/Math.max(menu.threshold*3,30)*100)+'%'}}/></div>
+    {stockForm(i,n)}<button className="outline" disabled={busy} aria-label={'Add 50 '+x.name} onClick={()=>restock([i])}>+50</button></div>
+ }
+ const active=o=>admin?o.stage<2:isActive(o)
+ const shown=orders.filter(o=>filter==='all'||active(o)===(filter==='active'))
+ // Orders still in progress are always listed. Finished ones come in batches.
+ let finished=0
+ const visible=shown.filter(o=>active(o)||finished++<limit)
+ const paidOrder=paid&&(orders.find(o=>o._id===paid._id)||paid)
  const authTitle={login:'Welcome back',register:'Create account',forgot:'Forgot password?',admin:'Kitchen sign in',verify:'Verify your email',reset:'New password'}
  return <>
  <header><div className="bar">
    <button className="brand" onClick={()=>go('menu')}><Logo size={28} strokeWidth={2.4}/>forno</button>
    <nav className={nav?'open':''}>
     <button onClick={showMenu}>Menu</button>
-    {admin?<button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory</button>:<button aria-current={['build','summary'].includes(page)?'page':undefined} onClick={()=>build()}>Build your own</button>}
+    {admin?<><button aria-current={page==='overview'?'page':undefined} onClick={()=>go('overview')}>Overview</button><button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory{lowCount>0&&<span className="count" aria-label={lowCount+' low on stock'}>{lowCount}</span>}</button></>:<button aria-current={page==='build'?'page':undefined} onClick={()=>build()}>Build your own</button>}
     {session&&<button aria-current={page==='orders'?'page':undefined} onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
+    {session&&!admin&&<button aria-current={page==='profile'?'page':undefined} onClick={()=>go('profile')}>Profile</button>}
     {admin&&!preview&&<button aria-current={page==='team'?'page':undefined} onClick={()=>go('team')}>Team</button>}
    </nav>
+   {!admin&&<button className="basket" aria-current={page==='summary'?'page':undefined} aria-label={'Cart, '+cartSize(cart)+(cartSize(cart)===1?' pizza':' pizzas')} onClick={()=>go('summary')}><ShoppingCart size={20}/>{cart.length>0&&<span className="count">{cartSize(cart)}</span>}</button>}
    <button className="outline" onClick={session?logout:()=>go('login')}><UserRound size={17}/>{session?'Sign out':'Sign in'}</button>
    <button className="mobile" aria-label="Toggle menu" aria-expanded={nav} onClick={()=>setNav(!nav)}><Bars/></button>
  </div></header>
@@ -421,11 +485,13 @@ function App(){
   <div className="split"><h2>House <em>favourites</em></h2><div className="menu-tools">{admin&&<button className="red" onClick={()=>editPizza()}><Plus size={17}/> Add a pizza</button>}
    <p>{!onMenu?'Build your own, just how you like it.':(onMenu===6?'Six':onMenu)+' to start from. Change anything.'}</p></div></div>
   <div className="grid">{recipes.map(r=><article key={r.id} className={r.hidden?'hidden':''}>
-   <div className="art"><Pizza picks={r.picks}/></div>
+   <div className={'art'+(gone(r.picks).length?' gone':'')}><Pizza picks={r.picks}/>{gone(r.picks).length>0&&<span className="badge">Sold out</span>}
+    {!admin&&<button className="heart" disabled={busy} aria-label={'Favourite '+r.title} aria-pressed={!!profile?.favourites.includes(r.id)} onClick={()=>favourite(r)}><Heart size={20}/></button>}</div>
    <div className="info"><div className="split"><h3>{r.title}</h3><b>{money(cost(r.picks))}</b></div>
    {r.hidden&&<small>HIDDEN FROM CUSTOMERS</small>}
    <p>{describe(r.picks.slice(1))}</p>
-   {!admin&&<button className="outline" onClick={()=>build(r.picks)}>Customise <Plus size={16}/></button>}
+   {gone(r.picks).length>0&&<p className="why">Out of {describe(gone(r.picks))}.{!admin&&' Customise it to swap that out.'}</p>}
+   {!admin&&<div className="split buy"><button className="outline" onClick={()=>build(r.picks)}>Customise</button><button className="red" disabled={gone(r.picks).length>0} onClick={()=>quickAdd(r)} aria-label={'Add '+r.title+' to cart'}><Plus size={16}/> Add</button></div>}
    {admin&&<div className="split manage"><button className="outline" disabled={busy} onClick={()=>editPizza(r)}>Edit</button><button disabled={busy} onClick={()=>hidePizza(r)}>{r.hidden?'Show':'Hide'}</button>{!r.house&&<button disabled={busy} onClick={()=>removePizza(r)}>Remove</button>}</div>}</div>
   </article>)}</div>
   </section>
@@ -437,26 +503,40 @@ function App(){
    <figure className="wide"><img src={oven} width="1700" height="1133" loading="lazy" alt="A margherita pizza in front of a wood fire"/></figure>
   </section>
  </>}
- {['build','summary'].includes(page)&&<section className="builder">
-  <div className="preview"><LivePizza picks={picks} step={page==='build'?step:3}/><h2>{title(picks)}</h2><p>{describe(picks)}</p></div>
-  <div className="panel">{page==='build'?<>
+ {page==='build'&&<section className="builder">
+  <div className="preview"><LivePizza picks={picks} step={step}/><h2>{title(picks)}</h2><p>{describe(picks)}</p></div>
+  <div className="panel">
    <div className="stepper">{groups.map((g,i)=><button key={g} aria-current={i===step?'step':undefined} className={i<=step?'done':''} onClick={()=>setStep(i)}>{g}</button>)}</div>
    <small>STEP {step+1} OF 4</small><h2>{['Choose a base','Choose a sauce','Pick your cheese','Add vegetables'][step]}</h2>
    {items.map((item,i)=>item.group===groups[step]&&<button key={i} aria-pressed={picks.includes(i)} disabled={!counts[i]&&!picks.includes(i)} className={'choice '+(picks.includes(i)?'active':'')} onClick={()=>select(i)}>
     <Swatch id={i}/>{item.name}<span>{counts[i]?money(item.price):'Sold out'}</span>{picks.includes(i)&&<Check size={17}/>}</button>)}
    {cost(picks)!==sum(picks)&&<p>{money(cost(picks))} is for this pizza as listed. If you change it, each ingredient is priced on its own.</p>}
-   <div className="split actions"><button onClick={()=>step?setStep(step-1):go('menu')}><ArrowLeft size={16}/> Back</button>
-   <button className="red" onClick={()=>step===3?go('summary'):setStep(step+1)}>{step===3?'Review':'Next'} · {money(cost(picks))}</button></div>
-  </>:<>
-   <h2>Order summary</h2>
-   {picks.map(i=><p key={i} className="split">{items[i].name}<b>{money(items[i].price)}</b></p>)}
-   {cost(picks)!==sum(picks)&&<p className="split">Kitchen price<b>{cost(picks)<sum(picks)?'−':'+'}{money(Math.abs(cost(picks)-sum(picks)))}</b></p>}
-   <h3 className="split">Total <span>{money(cost(picks))}</span></h3>
-   <label>Delivery address<textarea maxLength="300" value={address} onChange={e=>setAddress(e.target.value)} placeholder="House, street, city and PIN"/></label>
-   {soldOut.length>0&&<p>Sold out — {describe(soldOut)}. Edit your pizza.</p>}
-   <div className="split actions"><button onClick={()=>go('build')}>Edit</button><button className="red" disabled={busy||soldOut.length>0} onClick={pay}>{!session?'Sign in to order':demo?'Simulate success':'Pay via Razorpay (test)'}</button></div>
-  </>}</div>
+   {gone(picks).length>0&&<p>Sold out: {describe(gone(picks))}. Choose something else to continue.</p>}
+   <div className="split actions"><button onClick={()=>step?setStep(step-1):go(cart[editing]?'summary':'menu')}><ArrowLeft size={16}/> Back</button>
+   <button className="red" disabled={step===3&&gone(picks).length>0} onClick={()=>step===3?finishPizza():setStep(step+1)}>{step<3?'Next':cart[editing]?'Save pizza':'Add to cart'} · {money(cost(picks))}</button></div>
+  </div>
  </section>}
+ {page==='summary'&&!cart.length&&<Empty title="Your cart is empty"><p>Add a favourite or build your own.</p><div className="split start"><button className="red" onClick={showMenu}>See the menu</button><button className="outline" onClick={()=>build()}>Build your own</button></div></Empty>}
+ {page==='summary'&&cart.length>0&&<><h2>Order summary</h2><section className="basket-page">
+  <div>{cart.map((l,i)=><div key={l.picks.join()} className="panel line"><div className="thumb"><Pizza picks={l.picks} size={200}/></div>
+   <div><h3 className="split">{title(l.picks)}<span>{money(cost(l.picks)*l.qty)}</span></h3><p>{describe(l.picks)}</p>
+   <details><summary>Price details</summary>{l.picks.map(id=><p key={id} className="split">{items[id].name}<b>{money(items[id].price)}</b></p>)}
+    {cost(l.picks)!==sum(l.picks)&&<p className="split">Kitchen price<b>{cost(l.picks)<sum(l.picks)?'−':'+'}{money(Math.abs(cost(l.picks)-sum(l.picks)))}</b></p>}</details>
+   <div className="split tools"><div className="qty"><button aria-label={'One less '+title(l.picks)} onClick={()=>setQty(l,l.qty-1)}><Minus size={16}/></button><output aria-label="Quantity">{l.qty}</output><button aria-label={'One more '+title(l.picks)} disabled={cartSize(cart)>=MAX} onClick={()=>setQty(l,l.qty+1)}><Plus size={16}/></button></div>
+    <button onClick={()=>build(l.picks,i)}>Edit</button><button onClick={()=>setQty(l,0)}>Remove</button></div></div></div>)}
+   <button className="outline" onClick={showMenu}><Plus size={16}/> Add another pizza</button></div>
+  <div className="panel pay"><p className="split">{cartSize(cart)} {cartSize(cart)===1?'pizza':'pizzas'}<b>{money(cartTotal)}</b></p><h3 className="split">Total <span>{money(cartTotal)}</span></h3>
+   {profile?.addresses.length>0&&<fieldset><legend>Saved addresses</legend>{profile.addresses.map(a=><button type="button" key={a} aria-pressed={address===a} className={'chip '+(address===a?'active':'')} onClick={()=>setAddress(a)}>{a}</button>)}</fieldset>}
+   <label>Delivery address<textarea maxLength="300" value={address} onChange={e=>setAddress(e.target.value)} placeholder="House, street, city and PIN"/></label>
+   {profile&&profile.addresses.length<5&&address.trim().length>7&&!profile.addresses.includes(address.trim())&&<button disabled={busy} onClick={()=>saveProfile({addresses:[...profile.addresses,address.trim()]},'Address saved')}>Save this address</button>}
+   {short.length>0&&<p>Not enough {describe(short)} in stock. Lower the quantity or edit your pizza.</p>}
+   <button className="red" disabled={busy||short.length>0} onClick={pay}>{!session?'Sign in to order':demo?'Simulate success':'Pay via Razorpay (test)'}</button></div>
+ </section></>}
+ {page==='success'&&paidOrder&&<section className="success"><Paid/><h2>Payment successful</h2><p>Order #{paidOrder._id.slice(-6)} · {paidOrder.title} · {money(paidOrder.total)}. The kitchen has it.</p>
+  <div className="panel order"><Tracking order={paidOrder} stages={stages}/></div>
+  <div className="split start"><button className="red" onClick={()=>go('orders')}>View my orders</button><button className="outline" onClick={showMenu}>Back to menu</button></div></section>}
+ {page==='profile'&&(profile?<><h2>Profile</h2><Profile profile={profile} email={session?.email} recipes={recipes} busy={busy} save={saveProfile} fail={setError} onOrders={()=>go('orders')} onBuild={build} onMenu={showMenu}/></>:<Skeleton rows={2}/>)}
+ {page==='overview'&&<><h2>Overview</h2>{overview?<Overview data={overview} stages={stages} go={go}/>:<Skeleton/>}</>}
  {authTitle[page]&&<form key={page} className="panel signin" onSubmit={auth}>
   <h2>{authTitle[page]}</h2>
   {config.supabase?.google&&['login','register'].includes(page)&&<button type="button" className="outline" disabled={busy} onClick={googleLogin}>Continue with Google</button>}
@@ -472,16 +552,25 @@ function App(){
  {page==='orders'&&<><h2>{admin?'Kitchen orders':'My orders'}</h2>
  {!preview&&alerts==='default'&&<section className="panel order alerts"><p>{admin?'Hear about new orders':'Hear when your pizza moves along'}, even while you’re on another tab.</p><button className="outline" onClick={allowAlerts}>Turn on notifications</button></section>}
  {!preview&&alerts==='denied'&&<p>Notifications are blocked. To allow them, use the icon beside the web address.</p>}
- {!orders.length&&<p>No orders yet.</p>}
- {orders.map(o=><section className="panel order" key={o._id}>
+ {!loaded&&<Skeleton/>}
+ {loaded&&!orders.length&&(admin?<Empty title="No orders yet"><p>New orders appear here the moment they are paid.</p></Empty>:<Empty title="No orders yet"><p>Your first pizza is a few taps away.</p><button className="red" onClick={showMenu}>See the menu</button></Empty>)}
+ {loaded&&orders.length>0&&<div className="filters" role="group" aria-label="Filter orders">{[['all','All'],['active',admin?'To do':'Active'],['past',admin?'Sent':'Past']].map(([id,name])=><button key={id} className={'chip '+(filter===id?'active':'')} aria-pressed={filter===id} onClick={()=>{setFilter(id);setLimit(10)}}>{name} · {id==='all'?orders.length:orders.filter(o=>active(o)===(id==='active')).length}</button>)}</div>}
+ {loaded&&orders.length>0&&!shown.length&&<p>{filter==='active'?'Nothing in progress right now.':'No finished orders yet.'}</p>}
+ {loaded&&visible.map(o=><section className="panel order" key={o._id}>
   <small>#{o._id.slice(-6)} · {new Date(o.created).toLocaleString()}</small>
   <h3 className="split">{o.title||title(o.picks)}<span>{money(o.total)}</span></h3>
-  <p>{describe(o.picks)}</p><p>{admin&&(o.contact||o.owner)+' · '}{o.address}</p>
-  <div className="steps">{stages.map((s,i)=><span key={s} className={i<=o.stage?'done':''}>{s}</span>)}</div>
-  {admin&&o.stage<2&&<button disabled={busy} className="red" onClick={()=>run(async()=>{await api('admin/status/'+o._id,{stage:o.stage+1});setOrders((await api('admin/orders')).reverse())})}>Move to {stages[o.stage+1]}</button>}
- </section>)}</>}
- {page==='stock'&&<><h2>Inventory</h2>{stockForm('threshold',menu.threshold)}
- {groups.map(g=><section key={g} className="panel order"><h3>{g}</h3>{items.map((x,i)=>x.group===g&&<div key={i} className={counts[i]<menu.threshold?'low':''}>{stockForm(i,counts[i])}</div>)}</section>)}</>}
+  {linesOf(o).map((l,i)=><div key={i} className="row"><div className="thumb"><Pizza picks={l.picks} size={140}/></div><div>{(o.lines?.length>1||l.qty>1)&&<strong>{l.qty} × {l.title||title(l.picks)}</strong>}<p>{describe(l.picks)}</p></div>
+   {!admin&&<button onClick={()=>build(l.picks)}>Customise</button>}</div>)}
+  <p>{admin&&(o.contact||o.owner)+' · '}{o.address}</p>
+  {admin?<Progress order={o} stages={stages}/>:<Tracking order={o} stages={stages}/>}
+  {admin&&o.stage<2&&<button disabled={busy} className="red" onClick={()=>run(async()=>{await api('admin/status/'+o._id,{stage:o.stage+1});await reload.current()})}>Move to {stages[o.stage+1]}</button>}
+  {!admin&&<div className="split start"><button className="outline" onClick={()=>orderAgain(o)}><RotateCcw size={16}/> Order again</button><button disabled={busy} onClick={()=>run(async()=>{const {downloadReceipt}=await import('./receipt');await downloadReceipt(o,items)})}><Download size={16}/> Receipt</button></div>}
+ </section>)}
+ {loaded&&visible.length<shown.length&&<button className="outline more" onClick={()=>setLimit(limit+10)}>Show older orders</button>}</>}
+ {page==='stock'&&<><h2>Inventory</h2>
+ <section className="panel order stock-head"><div><h3>{lowCount?lowCount+(lowCount===1?' ingredient is':' ingredients are')+' low':'Everything is well stocked'}</h3><p>Forno emails the kitchen when an ingredient drops below this number.</p></div>{stockForm('threshold',menu.threshold)}
+  {lowCount>0&&<button className="red" disabled={busy} onClick={()=>restock(items.flatMap((_,i)=>counts[i]<menu.threshold?[i]:[]))}>Add 50 to each low one</button>}</section>
+ {groups.map(g=><section key={g} className="panel order"><h3>{g}</h3>{items.map((x,i)=>x.group===g&&stockRow(x,i))}</section>)}</>}
  {page==='pizzas'&&<><h2>{draft.id?'Edit pizza':'Add a pizza'}</h2>
  <form className="builder maker" onSubmit={savePizza}>
   <div className="preview"><LivePizza picks={draft.picks} step={3}/><h3>{draftTitle}</h3><p>{describe(draft.picks)}</p></div>
@@ -514,4 +603,4 @@ api('config').then(settings=>{
  config=settings
  customer=customerAuth(settings.supabase)
  root.render(<App/>)
-}).catch(()=>root.render(<main className="wrap plain">Unable to load Forno. Check the server and reload.</main>))
+}).catch(()=>root.render(<Loading text="Forno could not load. Check your connection and refresh the page."/>))

@@ -1,6 +1,8 @@
 const express=require('express')
 const path=require('node:path')
 const {items,recipes,quote,stages,find}=require('./menu.cjs')
+const {priceCart,demand,cartKey}=require('./cart.cjs')
+const overview=require('./overview.cjs')
 const {lowStock,newOrder,welcome,account}=require('./emails.cjs')
 const {demoLogin,services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
 const connect=require('./store.cjs')
@@ -25,6 +27,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   })
   const push=await webPush(db,svc,deliver)
   app.disable('x-powered-by')
+  app.use('/api/customer/profile',express.json({limit:'64kb'}))
   app.use(express.json({limit:'16kb'}))
   app.use(express.static(path.join(__dirname,'../frontend/dist')))
   const attempts=new Map()
@@ -304,24 +307,26 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     await db(t=>t.remove('staff',String(req.body?.email||'')))
     res.json({ok:true})
   })
+  require('./profile.cjs')(app,db,ensure)
   // Orders keep the name they were placed under, whatever the menu says now.
   const paidOrders=async (filter,store=db)=>(await store(t=>t.list('orders',{...filter,state:'paid'}))).map(o=>({...o,title:nameOf(o)}))
   app.get('/api/customer/orders',async(req,res)=>res.json(await paidOrders({owner:req.user.subject||req.user.email})))
   kitchen.get('/orders',async(req,res)=>res.json(await paidOrders({},req.kitchenDb)))
+  kitchen.get('/overview',async(req,res)=>{
+    const [orders,stock]=await req.kitchenDb(async t=>[await t.list('orders',{state:'paid'}),await t.get('stock','menu')])
+    res.json(overview(orders,stock,nameOf))
+  })
   app.post('/api/customer/order',async(req,res)=>{
-    const {picks,address,shown}=req.body
-    let total
-    try{total=quote(picks)}catch{ensure(false,'Choose a valid recipe')}
-    // The kitchen's price covers its pizza exactly as listed. Anything else is priced by ingredient.
-    const listed=find(await db(menuPizzas),picks)
-    total=listed?.price??total
+    const {address,shown}=req.body
+    const cart=priceCart(req.body,await db(menuPizzas))
+    const {total}=cart
+    const key=cartKey(cart)
     ensure(shown===undefined||shown===total,'The price is now ₹'+total+'. Check your order and try again.',409)
     ensure(typeof address==='string'&&address.trim().length>=8&&address.length<=300,'Enter a complete delivery address')
     const owner=req.user.subject||req.user.email
-    const recipe=ids=>[...ids].sort((a,b)=>a-b).join()
     // A retry keeps its reservation and gateway order, so stock is held once.
     const resume=async t=>{
-      const row=(await t.list('orders',{owner,state:'pending'})).find(o=>o.total===total&&recipe(o.picks)===recipe(picks))
+      const row=(await t.list('orders',{owner,state:'pending'})).find(o=>o.total===total&&cartKey(o)===key)
       if(!row)return null
       Object.assign(row,{address,created:Date.now()})
       await t.put('orders',row)
@@ -330,21 +335,22 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     const reply=row=>res.json({...row,key:demo?null:process.env.RAZORPAY_KEY_ID})
     const held=await db(resume)
     if(held)return reply(held)
-    const order={_id:token().slice(0,20),title:listed?.title||'Custom pizza',picks,address,owner,contact:req.user.email,total,stage:0,state:'pending',created:Date.now()}
+    const order={_id:token().slice(0,20),...cart,address,owner,contact:req.user.email,total,stage:0,state:'pending',created:Date.now()}
     order.gateway=await svc.create(order)
     reply(await db(async t=>{
       // Check again in case a simultaneous request reserved this pizza first.
       const existing=await resume(t)
       if(existing)return existing
       const stock=await t.get('stock','menu')
-      for(const id of picks){
-        ensure(stock.counts[id]>0,items[id].name+' sold out',409)
-        stock.counts[id]--
-      }
+      demand(order).forEach((qty,id)=>{
+        ensure(stock.counts[id]>=qty,'Not enough '+items[id].name+' in stock',409)
+        stock.counts[id]-=qty
+      })
       await t.put('stock',stock)
       await t.put('orders',order)
       return order
     }))
+    announceAll()
     checkSoon()
   })
   app.post('/api/customer/confirm/:id',async(req,res)=>{
@@ -358,6 +364,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       const row=await t.get('orders',order._id)
       first=row.state!=='paid'
       ensure(row.state!=='expired','Reservation expired. Contact support with payment ID.',409)
+      if(first)row.times=[Date.now()]
       row.state='paid'
       row.payment=demo?'demo':req.body.razorpay_payment_id
       await t.put('orders',row)
@@ -375,29 +382,32 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       const row=await t.get('orders',req.params.id)
       ensure(row?.state==='paid'&&req.body.stage===row.stage+1&&stages[req.body.stage],'Refresh the order list',409)
       row.stage++
+      row.times??=[row.created]
+      row.times[row.stage]=Date.now()
       await t.put('orders',row)
       return row
     })
     if(req.preview)return res.json({ok:true})
     announce(moved.owner)
-    push.send('user',moved.owner,{title:'Order update',body:'Your '+nameOf(moved)+' is now: '+stages[moved.stage],tag:'forno-'+moved._id})
+    push.send('user',moved.owner,{title:'Order update',body:'Your '+(moved.lines?.reduce((n,l)=>n+l.qty,0)>1?'order':nameOf(moved))+' is now: '+stages[moved.stage],tag:'forno-'+moved._id})
     res.json({ok:true})
   })
   kitchen.post('/stock',async(req,res)=>{
-    const {id,value}=req.body
+    const {id,value,add}=req.body
+    ensure(add===undefined||add===true&&id!=='threshold','Invalid restock')
     ensure(Number.isInteger(value)&&value>=0&&value<=9999,'Use 0–9999 units')
     await req.kitchenDb(async t=>{
       const stock=await t.get('stock','menu')
       if(id==='threshold')stock.threshold=value
       else{
         ensure(Number.isInteger(id)&&items[id],'Invalid ingredient')
-        stock.counts[id]=value
-        if(value>=stock.threshold)stock.alerted=stock.alerted.filter(x=>x!==id)
+        stock.counts[id]=add?Math.min(9999,stock.counts[id]+value):value
+        if(stock.counts[id]>=stock.threshold)stock.alerted=stock.alerted.filter(x=>x!==id)
       }
       await t.put('stock',stock)
     })
     if(req.preview)return res.json({ok:true})
-    announce()
+    announceAll()
     checkSoon()
     res.json({ok:true})
   })
@@ -418,7 +428,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       const pending=await t.list('orders',{state:'pending'})
       for(const row of pending)if(Date.now()-row.created>900000){
         row.state='expired'
-        for(const id of row.picks)stock.counts[id]++
+        demand(row).forEach((qty,id)=>stock.counts[id]+=qty)
         await t.put('orders',row)
       }
       const ids=stock.counts.flatMap((v,i)=>v<stock.threshold?[i]:[])

@@ -133,7 +133,10 @@ test('public kitchen uses fresh sample data and cannot access live orders, staff
   const a=first.token,b=(await call('auth/admin',login)).token
   assert.ok(first.preview)
   const orders=await call('admin/orders',null,a)
-  assert.deepEqual(orders.map(o=>o.stage),[0,1,2])
+  assert.deepEqual(orders.slice(0,3).map(o=>o.stage),[0,1,2])
+  // The rest is finished sample history for the overview.
+  assert.ok(orders.length>3&&orders.slice(3).every(o=>o.stage===2))
+  assert.ok((await call('admin/overview',null,a)).days.every(d=>d.orders>0))
   const before=await call('admin/menu',null,live)
   const sent=mails.length
   await call('admin/status/'+orders[0]._id,{stage:1},a)

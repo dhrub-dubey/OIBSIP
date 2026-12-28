@@ -24,6 +24,7 @@ async function push(db,svc,deliver=webpush.sendNotification){
   const ownerOf=user=>user.subject||user.email
   async function send(role,owner,message){
     const rows=await db(async t=>{
+      if(role==='user'&&(await t.get('profiles',owner))?.settings.notifications===false)return []
       const rows=await t.list('push',owner?{role,owner}:{role})
       if(role!=='admin')return rows
       const staff=await t.list('staff')
