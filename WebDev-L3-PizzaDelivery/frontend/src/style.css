@@ -60,6 +60,7 @@ nav [aria-current]{color:var(--ember)}
 .favourites{padding:14vh 0 0;scroll-margin-top:0}
 .favourites>.split{align-items:end;margin-bottom:34px}
 .favourites>.split h2,.favourites>.split p{margin:0}
+.menu-tools{display:grid;justify-items:end;gap:14px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
 article,.panel{background:var(--card);border:1px solid var(--line);border-radius:26px}
 article{overflow:hidden;display:flex;flex-direction:column}
@@ -189,6 +190,7 @@ nav.open{display:grid;justify-items:start;position:absolute;top:70px;right:3%;ga
 .grid{grid-template-columns:1fr}
 .favourites>.split{display:block}
 .favourites>.split p{margin-top:10px}
+.menu-tools{justify-items:start;margin-top:18px}
 .info,.panel{padding:20px}
 .wide{height:56vh}
 .craft{gap:16px;padding-top:12vh}

@@ -196,6 +196,12 @@ function App(){
  },[page,session])
  useEffect(()=>session?listen(admin?'admin':'customer',()=>reload.current()):undefined,[session])
  useEffect(()=>{
+   // On the menu a notice floats over the page, so it clears itself.
+   if(!notice||page!=='menu')return
+   const id=setTimeout(()=>setNotice(''),6000)
+   return ()=>clearTimeout(id)
+ },[notice,page])
+ useEffect(()=>{
    if(!toast)return
    // Wait for the visitor to come back before the countdown starts.
    let id
@@ -335,13 +341,14 @@ function App(){
    e.preventDefault()
    run(async()=>{
      await api('admin/pizza',{id:draft.id,picks:draft.picks,title:draftTitle,price:Number(draftPrice)})
-     setMenu(await api('menu'));setDraft(newPizza);window.scrollTo(0,0)
+     setMenu(await api('menu'));showMenu()
      setNotice(draftTitle.trim()+(draft.id?' was updated':' is on the menu'))
    })
  }
+ const editPizza=r=>{setDraft(r?{...newPizza,id:r.id,picks:r.picks,title:r.title,price:r.price}:newPizza);go('pizzas')}
  const removePizza=r=>{
    if(confirm('Remove '+r.title+' from the menu? Orders already placed are not affected.'))
-     run(async()=>{await api('admin/pizza/remove',{id:r.id});setMenu(await api('menu'));if(draft.id===r.id)setDraft(newPizza);setNotice(r.title+' was removed')})
+     run(async()=>{await api('admin/pizza/remove',{id:r.id});setMenu(await api('menu'));setNotice(r.title+' was removed')})
  }
  const editStock=(e,id)=>{
    e.preventDefault()
@@ -360,7 +367,6 @@ function App(){
     <button onClick={showMenu}>Menu</button>
     {admin?<button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory</button>:<button aria-current={['build','summary'].includes(page)?'page':undefined} onClick={()=>build()}>Build your own</button>}
     {session&&<button aria-current={page==='orders'?'page':undefined} onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
-    {admin&&<button aria-current={page==='pizzas'?'page':undefined} onClick={()=>go('pizzas')}>Pizzas</button>}
     {admin&&<button aria-current={page==='team'?'page':undefined} onClick={()=>go('team')}>Team</button>}
    </nav>
    <button className="outline" onClick={session?logout:()=>go('login')}><UserRound size={17}/>{session?'Sign out':'Sign in'}</button>
@@ -374,12 +380,14 @@ function App(){
  {page==='menu'&&<>
   <Story admin={admin} counts={groups.map(g=>items.filter(x=>x.group===g).length)} onBuild={()=>admin?go('orders'):build()} onMenu={showMenu}/>
   <section className="wrap favourites" id="favourites">
-  <div className="split"><h2>House <em>favourites</em></h2><p>{recipes.length===6?'Six':recipes.length} to start from. Change anything.</p></div>
+  <div className="split"><h2>House <em>favourites</em></h2><div className="menu-tools">{admin&&<button className="red" onClick={()=>editPizza()}><Plus size={17}/> Add a pizza</button>}
+   <p>{recipes.length===6?'Six':recipes.length} to start from. Change anything.</p></div></div>
   <div className="grid">{recipes.map(r=><article key={r.id||r.title}>
    <div className="art"><Pizza picks={r.picks}/></div>
    <div className="info"><div className="split"><h3>{r.title}</h3><b>{money(cost(r.picks))}</b></div>
    <p>{describe(r.picks.slice(1))}</p>
-   {!admin&&<button className="outline" onClick={()=>build(r.picks)}>Customise <Plus size={16}/></button>}</div>
+   {!admin&&<button className="outline" onClick={()=>build(r.picks)}>Customise <Plus size={16}/></button>}
+   {admin&&r.id&&<div className="split"><button className="outline" disabled={busy} onClick={()=>editPizza(r)}>Edit</button><button disabled={busy} onClick={()=>removePizza(r)}>Remove</button></div>}</div>
   </article>)}</div>
   </section>
   <section className="wrap craft">
@@ -446,13 +454,8 @@ function App(){
    <label>Price (₹)<input type="number" inputMode="numeric" min="49" max="4999" step="1" required value={draftPrice} onChange={e=>setDraft({...draft,price:e.target.value})}/></label>
    <div className="split hint"><small>Ingredients add up to {money(sum(draft.picks))}</small>
    {draft.price!==null&&<button type="button" onClick={()=>setDraft({...draft,price:null})}>Use {money(sum(draft.picks))}</button>}</div>
-   <div className="split actions">{draft.id?<button type="button" onClick={()=>setDraft(newPizza)}>Cancel</button>:<span/>}<button className="red" disabled={busy}>{draft.id?'Save changes':'Add to menu'}</button></div>
-  </div></form>
- <section className="panel order"><h3>Added by the kitchen</h3>
- {!recipes.some(r=>r.id)&&<p>Nothing yet. Pizzas you add appear on the menu with the house favourites.</p>}
- {recipes.filter(r=>r.id).map(r=><div key={r.id} className="member"><span>{r.title} · {money(r.price)}<small>{describe(r.picks)}</small></span>
-  <button disabled={busy} onClick={()=>{setNotice('');setError('');setDraft({...newPizza,id:r.id,picks:r.picks,title:r.title,price:r.price});window.scrollTo(0,0)}}>Edit</button>
-  <button disabled={busy} onClick={()=>removePizza(r)}>Remove</button></div>)}</section></>}
+   <div className="split actions"><button type="button" onClick={showMenu}><ArrowLeft size={16}/> Back to menu</button><button className="red" disabled={busy}>{draft.id?'Save changes':'Add to menu'}</button></div>
+  </div></form></>}
  {page==='team'&&<><h2>Kitchen team</h2>
  <form className="panel order" onSubmit={addMember}><h3>Add someone</h3>
   <p>Forno emails them their own password. They can manage orders and stock, add others, and get stock and order emails.</p>
