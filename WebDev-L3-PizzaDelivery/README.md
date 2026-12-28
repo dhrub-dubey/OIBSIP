@@ -2,6 +2,10 @@
 
 Dhrub Dubey · Web Development and Designing · Level 3 · Task 1
 
+[Open Forno](https://forno-dhrub.onrender.com/) · [View screenshots and test results](screenshots/README.md)
+
+![Forno pizza builder with selected toppings](screenshots/04-toppings.png)
+
 ## Objective
 
 Let customers build and order a pizza, then follow it through the kitchen. Kitchen staff manage ingredient availability and dispatch orders. This project uses INR and accepts test transactions only.
@@ -96,6 +100,6 @@ render.yaml in the repository root describes one free web service that serves th
 
 ## Before submission
 
-Test actual email delivery, password recovery, database persistence across restarts, Razorpay test success and cancellation, low-stock email and customer tracking with two browser sessions. Add the screenshots described in screenshots/README.md. Check desktop and mobile layouts. Record a 3–10 minute walkthrough starting with a two-second title card showing Dhrub Dubey, Web Development and Designing, and Pizza Delivery Full-Stack Application.
+Test actual email delivery, password recovery, database persistence across restarts, Razorpay test success and cancellation, low-stock email and customer tracking with two browser sessions. Check desktop and mobile layouts. Record a 3–10 minute walkthrough starting with a two-second title card showing Dhrub Dubey, Web Development and Designing, and Pizza Delivery Full-Stack Application.
 
 This is a test project. A lost payment callback or a payment after reservation expiry requires manual reconciliation. Add webhook reconciliation before considering real transactions. Keep test mode enabled for this assignment.
