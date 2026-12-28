@@ -4,6 +4,18 @@ Dhrub Dubey · Web Development and Designing · Level 3 · Task 1
 
 [Open Forno](https://forno-dhrub.onrender.com/) · [View screenshots and test results](screenshots/README.md)
 
+## Try the kitchen
+
+Open [Kitchen sign in](https://forno-dhrub.onrender.com/#kitchen) in a separate tab or private window. The same demo credentials work on Render and in the local demo.
+
+| Email | Password |
+| --- | --- |
+| `admin@forno.test` | `FornoDemo123!` |
+
+On Render, advance a sample order, change a stock count or edit a pizza. Each sign-in starts a separate kitchen with three fictional orders. Changes last up to one hour and reset on sign-out or server restart. Staff management and notifications are disabled. Live customer orders are visible only to the private kitchen team.
+
+To see your own order move through both dashboards, run the local demo below.
+
 ![Forno pizza builder with selected toppings](screenshots/04-toppings.png)
 
 ## Objective
@@ -24,7 +36,7 @@ Open http://localhost:3000 and keep the terminal running. Stop with Ctrl+C. The 
 
 1. Choose Sign in → Register. Use a sample address and a password with 8+ characters and a digit. Open the demo email link, verify and sign in.
 2. Customise a favourite or start from scratch. Pick one of five bases, one of five sauces, cheese and any vegetables. Review the price, enter a sample delivery address and simulate success.
-3. In a private window, open the same site. Choose Kitchen sign in in the footer. Local demo only — admin@forno.test / FornoDemo123!
+3. In a private window, open the same local site. Choose Kitchen sign in in the footer and use the demo credentials above.
 4. Advance the order twice. The customer's page updates without a refresh. Inventory shows the reserved quantities. Set stock below the threshold and the alert appears in the server terminal a moment later.
 5. Sign out to test Forgot password. Resetting the password invalidates previous customer sessions.
 

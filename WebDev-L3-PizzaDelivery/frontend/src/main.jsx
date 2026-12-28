@@ -23,7 +23,7 @@ const blank=[0,5,10]
 const listed=(recipes,ids)=>recipes.find(r=>r.picks.length===ids.length&&r.picks.every(id=>ids.includes(id)))
 const nameOf=(recipes,ids)=>listed(recipes,ids)?.title||'Custom pizza'
 // The kitchen's menu includes hidden pizzas. An expired kitchen session still gets the public one.
-const loadMenu=admin=>admin?api('admin/menu').catch(()=>api('menu')):api('menu')
+const loadMenu=admin=>admin?api('admin/menu').catch(e=>{if(saved()?.preview)throw e;return api('menu')}):api('menu')
 const newPizza={picks:blank,title:null,price:null,idea:0}
 async function bearer(){
  const session=saved()
@@ -163,6 +163,7 @@ function App(){
  const [alerts,setAlerts]=useState(alertState)
  const reload=useRef(()=>{}),seen=useRef({})
  const admin=session?.role==='admin'
+ const preview=!!session?.preview
  const [registrationEmail,setRegistrationEmail]=useState('')
  const go=target=>{setRegistrationEmail('');setNav(false);setPage(target);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
  const showMenu=()=>{
@@ -187,7 +188,13 @@ function App(){
        if(active&&result)track(result,m)
       }
       if(admin&&page==='team'){const t=await api('admin/team');if(active)setTeam(t)}
-     }catch(e){if(active)setError(e.message)}
+     }catch(e){
+       if(!active)return
+       if(preview&&e.status===401){
+         sessionStorage.removeItem('forno');setSession(null);setOrders([]);setMenu(null);go('admin')
+       }
+       setError(e.message)
+     }
    }
    reload.current=()=>refresh(true)
    refresh(true)
@@ -197,7 +204,7 @@ function App(){
    document.addEventListener('visibilitychange',back)
    return ()=>{active=false;clearInterval(id);document.removeEventListener('visibilitychange',back)}
  },[page,session])
- useEffect(()=>session?listen(admin?'admin':'customer',()=>reload.current()):undefined,[session])
+ useEffect(()=>session&&!preview?listen(admin?'admin':'customer',()=>reload.current()):undefined,[session])
  useEffect(()=>{
    // On the menu a notice floats over the page, so it clears itself.
    if(!notice||page!=='menu')return
@@ -221,7 +228,7 @@ function App(){
    navigator.serviceWorker?.addEventListener('message',tapped)
    return ()=>navigator.serviceWorker?.removeEventListener('message',tapped)
  },[])
- useEffect(()=>{if(session&&alerts==='granted')subscribe(session.role)},[session,alerts])
+ useEffect(()=>{if(session&&!preview&&alerts==='granted')subscribe(session.role)},[session,alerts])
  async function allowAlerts(){
    const answer=await Notification.requestPermission()
    setAlerts(answer)
@@ -271,7 +278,11 @@ function App(){
  }
  async function logout(){
    pushed=false
-   const address=await pushAddress().catch(()=>null)
+   if(preview){
+     await api('admin/end-preview',{}).catch(()=>{})
+     setMenu(null)
+   }
+   const address=!preview&&await pushAddress().catch(()=>null)
    if(address)await api((admin?'admin':'customer')+'/push/remove',{endpoint:address.endpoint}).catch(()=>{})
    if(customer&&!admin){
      const {error}=await customer.auth.signOut({scope:'local'})
@@ -315,6 +326,7 @@ function App(){
      try{data=await api('auth/'+page,{...fields,code})}catch(error){return loginHelp(error)}
      history.replaceState(null,'',location.pathname)
      if(data.token){
+       if(data.preview)setMenu(null)
        sessionStorage.setItem('forno',JSON.stringify(data));setSession(data)
        go(data.role==='admin'?'orders':pending?'summary':'menu');setPending(false)
      }else{
@@ -392,13 +404,14 @@ function App(){
     <button onClick={showMenu}>Menu</button>
     {admin?<button aria-current={page==='stock'?'page':undefined} onClick={()=>go('stock')}>Inventory</button>:<button aria-current={['build','summary'].includes(page)?'page':undefined} onClick={()=>build()}>Build your own</button>}
     {session&&<button aria-current={page==='orders'?'page':undefined} onClick={()=>go('orders')}><ShoppingBag size={17}/>{admin?'Orders':'My orders'}</button>}
-    {admin&&<button aria-current={page==='team'?'page':undefined} onClick={()=>go('team')}>Team</button>}
+    {admin&&!preview&&<button aria-current={page==='team'?'page':undefined} onClick={()=>go('team')}>Team</button>}
    </nav>
    <button className="outline" onClick={session?logout:()=>go('login')}><UserRound size={17}/>{session?'Sign out':'Sign in'}</button>
    <button className="mobile" aria-label="Toggle menu" aria-expanded={nav} onClick={()=>setNav(!nav)}><Bars/></button>
  </div></header>
  {toast&&<button className="toast" role="status" onClick={()=>{setToast('');go('orders')}}><ShoppingBag size={18}/>{toast}<ArrowRight size={16}/></button>}
  <main key={page} className={page==='menu'?'home':'wrap plain'}>
+ {preview&&page!=='menu'&&<small>Demo kitchen · Sample orders and stock · Changes reset on your next sign-in.</small>}
  {demo&&page!=='menu'&&<small>{config.local?'LOCAL MONGODB':'LOCAL DEMO'} · Simulated payments{!customer&&' and email'} · {config.local?'Persistent data':'Temporary data'}</small>}
  {error&&<p className="alert" role="alert">{error}</p>}
  {notice&&<p className="notice" role="status">{notice}</p>}
@@ -451,14 +464,14 @@ function App(){
   {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" defaultValue={registrationEmail} required/></label>}
   {!['forgot','verify'].includes(page)&&<Password/>}
   {['reset','register'].includes(page)&&<p>Use at least 8 characters including a number.</p>}
-  {page==='admin'&&demo&&<p>Demo login · admin@forno.test / FornoDemo123!</p>}
+  {page==='admin'&&<p>Demo login · admin@forno.test / FornoDemo123!{!demo&&' · Opens a private sample kitchen.'}</p>}
   <button disabled={busy} className="red">{{login:'Sign in',admin:'Sign in',forgot:'Send reset link',register:'Register',verify:'Verify email',reset:'Save password'}[page]}</button>
   {page==='login'?<div className="split"><button type="button" onClick={()=>go('register')}>Register</button><button type="button" onClick={()=>go('forgot')}>Forgot password?</button></div>:<button type="button" onClick={()=>go('login')}>Customer sign in</button>}
   {page==='login'&&<p className="staff">Got a kitchen login by email? <button type="button" onClick={()=>go('admin')}>Kitchen sign in</button></p>}
  </form>}
  {page==='orders'&&<><h2>{admin?'Kitchen orders':'My orders'}</h2>
- {alerts==='default'&&<section className="panel order alerts"><p>{admin?'Hear about new orders':'Hear when your pizza moves along'}, even while you’re on another tab.</p><button className="outline" onClick={allowAlerts}>Turn on notifications</button></section>}
- {alerts==='denied'&&<p>Notifications are blocked. To allow them, use the icon beside the web address.</p>}
+ {!preview&&alerts==='default'&&<section className="panel order alerts"><p>{admin?'Hear about new orders':'Hear when your pizza moves along'}, even while you’re on another tab.</p><button className="outline" onClick={allowAlerts}>Turn on notifications</button></section>}
+ {!preview&&alerts==='denied'&&<p>Notifications are blocked. To allow them, use the icon beside the web address.</p>}
  {!orders.length&&<p>No orders yet.</p>}
  {orders.map(o=><section className="panel order" key={o._id}>
   <small>#{o._id.slice(-6)} · {new Date(o.created).toLocaleString()}</small>
@@ -493,7 +506,7 @@ function App(){
   {!m.owner&&<button disabled={busy} onClick={()=>invite(m.email)}>New password</button>}
   {!m.owner&&team.owner&&<button disabled={busy} onClick={()=>removeMember(m.email)}>Remove</button>}</div>)}</section>}</>}
  </main>
- <footer className="wrap split"><span>Forno Pizza Kitchen · {config.local?'Local MongoDB':demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>
+ <footer className="wrap split"><span>Forno Pizza Kitchen · {preview?'Demo kitchen':config.local?'Local MongoDB':demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>
  </>
 }
 const root=createRoot(document.getElementById('root'))

@@ -9,6 +9,7 @@ async function hash(password,salt=token()){
 async function matches(password,saved){
   return crypto.timingSafeEqual(Buffer.from(await hash(password,saved.split(':')[0])),Buffer.from(saved))
 }
+const demoLogin={email:'admin@forno.test',password:'FornoDemo123!'}
 function services(demo){
   if(!demo){
     for(const key of ['MONGODB_URI','APP_URL','ADMIN_EMAIL','ADMIN_PASSWORD',...(env.BREVO_API_KEY?[]:['SMTP_HOST','SMTP_USER','SMTP_PASS']),'MAIL_FROM','JWT_SECRET','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET']){
@@ -17,7 +18,7 @@ function services(demo){
     if(!env.RAZORPAY_KEY_ID.startsWith('rzp_test_')||env.JWT_SECRET.length<32||env.ADMIN_PASSWORD.length<12)
       throw Error('Use test keys, a 32+ character secret and a 12+ character admin password.')
   }
-  const admin=demo?'admin@forno.test':env.ADMIN_EMAIL.toLowerCase()
+  const admin=demo?demoLogin.email:env.ADMIN_EMAIL.toLowerCase()
   const url=demo?'http://localhost:'+(env.PORT||3000):env.APP_URL.replace(/\/$/,'')
   const smtp=demo||env.BREVO_API_KEY?null:require('nodemailer').createTransport({host:env.SMTP_HOST,port:Number(env.SMTP_PORT||587),
     secure:env.SMTP_PORT==='465',requireTLS:true,auth:{user:env.SMTP_USER,pass:env.SMTP_PASS}})
@@ -41,7 +42,7 @@ function services(demo){
     if(!res.ok)throw Error('Razorpay request failed')
     return res.json()
   }
-  return {admin,url,mail,adminPassword:demo?'FornoDemo123!':env.ADMIN_PASSWORD,
+  return {admin,url,mail,adminPassword:demo?demoLogin.password:env.ADMIN_PASSWORD,
     sign(payload){
       if(jwt)return jwt.sign(payload,env.JWT_SECRET,{expiresIn:'8h',algorithm:'HS256'})
       const id=token()
@@ -73,4 +74,4 @@ function services(demo){
 }
 // Readable random password without look-alike characters.
 const password=()=>Array.from({length:4},()=>Array.from({length:4},()=>'abcdefghjkmnpqrstuvwxyz23456789'[crypto.randomInt(31)]).join('')).join('-')
-module.exports={password,services,hash,matches,digest,token}
+module.exports={demoLogin,password,services,hash,matches,digest,token}

@@ -2,7 +2,7 @@ const express=require('express')
 const path=require('node:path')
 const {items,recipes,quote,stages,find}=require('./menu.cjs')
 const {lowStock,newOrder,welcome,account}=require('./emails.cjs')
-const {services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
+const {demoLogin,services,hash,matches,digest,token,password:newPassword}=require('./services.cjs')
 const connect=require('./store.cjs')
 const webPush=require('./push.cjs')
 function ensure(condition,message,status=400){
@@ -28,9 +28,20 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.use(express.json({limit:'16kb'}))
   app.use(express.static(path.join(__dirname,'../frontend/dist')))
   const attempts=new Map()
+  const previews=require('./previews.cjs')()
+  // Only routes on this router can be used by an evaluator.
+  const kitchen=express.Router()
   app.use('/api',async(req,res,next)=>{
     res.set('Cache-Control','no-store')
     const bearer=req.headers.authorization?.replace(/^Bearer /,'')
+    if(bearer?.startsWith('preview-')&&req.path.toLowerCase().startsWith('/admin/')){
+      const store=previews.get(bearer)
+      ensure(store,'Demo expired. Sign out and sign back in.',401)
+      req.preview=true
+      req.kitchenDb=store
+      req.user={email:demoLogin.email,role:'preview'}
+      return next()
+    }
     const claims=svc.read(bearer)
     const path=req.path.toLowerCase()
     if(claims?.role==='admin'){
@@ -56,6 +67,20 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     }
     next()
   })
+  app.use('/api/admin',(req,res,next)=>{
+    if(!req.preview){
+      ensure(req.user?.role==='admin','Admin access required',403)
+      req.kitchenDb=db
+    }
+    next()
+  },kitchen,(req,res,next)=>{
+    ensure(!req.preview,'Unavailable in the demo kitchen',403)
+    next()
+  })
+  kitchen.post('/end-preview',(req,res)=>{
+    if(req.preview)previews.close(req.headers.authorization.slice(7))
+    res.json({ok:true})
+  })
   // Cache the public provider list briefly. A provider outage must not block the menu.
   let googleCheck,refreshAt=0
   function googleEnabled(){
@@ -78,13 +103,13 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     return [...recipes.map(r=>{const row=rows.find(x=>x._id===r.id);return {...show(r,row),house:true,edited:!!row?.title}}),
       ...rows.filter(r=>!house(r._id)).sort((a,b)=>a.created-b.created).map(r=>show(r,r))].filter(r=>all||!r.hidden)
   }
-  const menu=async all=>{
-    const {stock,pizzas}=await db(async t=>({stock:await t.get('stock','menu'),pizzas:await menuPizzas(t,all)}))
+  const menu=async (all,store=db)=>{
+    const {stock,pizzas}=await store(async t=>({stock:await t.get('stock','menu'),pizzas:await menuPizzas(t,all)}))
     return {demo,items,recipes:pizzas,stages,counts:stock.counts,threshold:stock.threshold}
   }
   app.get('/api/menu',async(req,res)=>res.json(await menu(false)))
   // The kitchen also sees hidden pizzas.
-  app.get('/api/admin/menu',async(req,res)=>res.json(await menu(true)))
+  kitchen.get('/menu',async(req,res)=>res.json(await menu(true,req.kitchenDb)))
   app.post('/api/auth/login-help',async(req,res)=>{
     const email=String(req.body?.email||'').trim().toLowerCase()
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
@@ -137,6 +162,10 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
     if(action==='login'||action==='admin'){
       const admin=action==='admin'
+      if(!demo&&admin&&email===demoLogin.email){
+        ensure(password===demoLogin.password,'Incorrect email or password',401)
+        return res.json({email,role:'admin',preview:true,token:await previews.open()})
+      }
       const owner=admin&&email===svc.admin
       const u=owner?null:await db(t=>t.get(admin?'staff':'users',email))
       ensure(typeof password==='string'&&password.length<=128&&(owner?
@@ -189,13 +218,13 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     res.json({ok:true})
   })
   const nameOf=order=>order.title||find(recipes,order.picks)?.title||'Custom pizza'
-  app.post('/api/admin/pizza',async(req,res)=>{
+  kitchen.post('/pizza',async(req,res)=>{
     const {id,picks,price}=req.body||{}
     const title=String(req.body?.title||'').trim().replace(/\s+/g,' ')
     try{quote(picks)}catch{ensure(false,'Choose a base, a sauce and a cheese')}
     ensure(title.length>=3&&title.length<=40&&/^[\p{L}\p{N}][\p{L}\p{N} '’&-]*$/u.test(title),'Use a name of 3–40 letters, numbers and spaces')
     ensure(Number.isInteger(price)&&price>=49&&price<=4999,'Use a price from ₹49 to ₹4999')
-    await db(async t=>{
+    await req.kitchenDb(async t=>{
       const all=await menuPizzas(t,true),old=all.find(r=>r.id===id)
       ensure(!id||old,'This pizza was removed',404)
       // The original favourites stay reserved, so an edited one can always be reset.
@@ -207,32 +236,32 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       const row=old&&await t.get('pizzas',old.id)
       await t.put('pizzas',{by:req.user.email,created:Date.now(),...row,_id:old?.id||token().slice(0,20),title,picks:[...picks].sort((a,b)=>a-b),price})
     })
-    announceAll()
+    if(!req.preview)announceAll()
     res.json({ok:true})
   })
-  app.post('/api/admin/pizza/hide',async(req,res)=>{
+  kitchen.post('/pizza/hide',async(req,res)=>{
     const id=String(req.body?.id||'')
-    await db(async t=>{
+    await req.kitchenDb(async t=>{
       ensure((await menuPizzas(t,true)).some(r=>r.id===id),'This pizza was removed',404)
       await t.put('pizzas',{...await t.get('pizzas',id),_id:id,hidden:req.body.hidden===true})
     })
-    announceAll()
+    if(!req.preview)announceAll()
     res.json({ok:true})
   })
-  app.post('/api/admin/pizza/reset',async(req,res)=>{
+  kitchen.post('/pizza/reset',async(req,res)=>{
     const id=String(req.body?.id||'')
     ensure(recipes.some(r=>r.id===id),'Only the original favourites can be reset')
-    await db(async t=>{
+    await req.kitchenDb(async t=>{
       const row=await t.get('pizzas',id)
       await t.put('pizzas',{_id:id,hidden:!!row?.hidden})
     })
-    announceAll()
+    if(!req.preview)announceAll()
     res.json({ok:true})
   })
-  app.post('/api/admin/pizza/remove',async(req,res)=>{
+  kitchen.post('/pizza/remove',async(req,res)=>{
     ensure(!recipes.some(r=>r.id===req.body?.id),'The original favourites can be hidden, not removed')
-    await db(t=>t.remove('pizzas',String(req.body?.id||'')))
-    announceAll()
+    await req.kitchenDb(t=>t.remove('pizzas',String(req.body?.id||'')))
+    if(!req.preview)announceAll()
     res.json({ok:true})
   })
   // The owner's mail must arrive. A team member's failed address is only logged.
@@ -253,7 +282,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.post('/api/admin/team',async(req,res)=>{
     const email=String(req.body?.email||'').trim().toLowerCase()
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
-    ensure(email!==svc.admin,'The owner already has access')
+    ensure(email!==svc.admin&&email!==demoLogin.email,'Reserved kitchen account')
     ensure(!inviting.has(email),'Already sending. Wait a moment.',409)
     inviting.add(email)
     try{
@@ -276,9 +305,9 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     res.json({ok:true})
   })
   // Orders keep the name they were placed under, whatever the menu says now.
-  const paidOrders=async filter=>(await db(t=>t.list('orders',{...filter,state:'paid'}))).map(o=>({...o,title:nameOf(o)}))
+  const paidOrders=async (filter,store=db)=>(await store(t=>t.list('orders',{...filter,state:'paid'}))).map(o=>({...o,title:nameOf(o)}))
   app.get('/api/customer/orders',async(req,res)=>res.json(await paidOrders({owner:req.user.subject||req.user.email})))
-  app.get('/api/admin/orders',async(req,res)=>res.json(await paidOrders({})))
+  kitchen.get('/orders',async(req,res)=>res.json(await paidOrders({},req.kitchenDb)))
   app.post('/api/customer/order',async(req,res)=>{
     const {picks,address,shown}=req.body
     let total
@@ -341,22 +370,23 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       mailTeam(newOrder(paid,svc.url)).catch(e=>console.error('Order email failed:',e.message))
     }
   })
-  app.post('/api/admin/status/:id',async(req,res)=>{
-    const moved=await db(async t=>{
+  kitchen.post('/status/:id',async(req,res)=>{
+    const moved=await req.kitchenDb(async t=>{
       const row=await t.get('orders',req.params.id)
       ensure(row?.state==='paid'&&req.body.stage===row.stage+1&&stages[req.body.stage],'Refresh the order list',409)
       row.stage++
       await t.put('orders',row)
       return row
     })
+    if(req.preview)return res.json({ok:true})
     announce(moved.owner)
     push.send('user',moved.owner,{title:'Order update',body:'Your '+nameOf(moved)+' is now: '+stages[moved.stage],tag:'forno-'+moved._id})
     res.json({ok:true})
   })
-  app.post('/api/admin/stock',async(req,res)=>{
+  kitchen.post('/stock',async(req,res)=>{
     const {id,value}=req.body
     ensure(Number.isInteger(value)&&value>=0&&value<=9999,'Use 0–9999 units')
-    await db(async t=>{
+    await req.kitchenDb(async t=>{
       const stock=await t.get('stock','menu')
       if(id==='threshold')stock.threshold=value
       else{
@@ -366,6 +396,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
       }
       await t.put('stock',stock)
     })
+    if(req.preview)return res.json({ok:true})
     announce()
     checkSoon()
     res.json({ok:true})
@@ -378,6 +409,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   }
   async function tick(){
     attempts.clear()
+    previews.expire()
     await checkStock()
   }
   async function checkStock(){

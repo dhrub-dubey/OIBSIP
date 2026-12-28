@@ -116,6 +116,49 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   assert.equal((await call('menu')).counts[5],held+1)
 })
 
+test('public kitchen uses fresh sample data and cannot access live orders, staff or notifications',async t=>{
+  const {server}=await start(false,0,{supabase:{}})
+  t.after(()=>server.close())
+  await once(server,'listening')
+  async function call(path,body,token='',status=200){
+    const res=await realFetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{method:body?'POST':'GET',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)})
+    assert.equal(res.status,status,path)
+    return res.json()
+  }
+  const login={email:'admin@forno.test',password:'FornoDemo123!'}
+  const live=(await call('auth/admin',{email:'kitchen@example.test',password:'Kitchen-password-1'})).token
+  await call('auth/admin',{...login,password:'wrong'},'',401)
+  const first=await call('auth/admin',login)
+  const a=first.token,b=(await call('auth/admin',login)).token
+  assert.ok(first.preview)
+  const orders=await call('admin/orders',null,a)
+  assert.deepEqual(orders.map(o=>o.stage),[0,1,2])
+  const before=await call('admin/menu',null,live)
+  const sent=mails.length
+  await call('admin/status/'+orders[0]._id,{stage:1},a)
+  await call('admin/stock',{id:0,value:1},a)
+  await call('admin/pizza/hide',{id:'house-1',hidden:true},a)
+  const menu=await call('admin/menu',null,a)
+  assert.equal(menu.counts[0],1)
+  assert.equal(menu.recipes[0].hidden,true)
+  assert.equal((await call('admin/orders',null,a))[0].stage,1)
+  assert.equal((await call('admin/orders',null,b))[0].stage,0)
+  assert.equal((await call('admin/menu',null,b)).recipes[0].hidden,false)
+  assert.deepEqual(await call('admin/menu',null,live),before)
+  assert.deepEqual(await call('admin/orders',null,live),[])
+  await call('admin/team',null,a,403)
+  await call('admin/team',{email:'test@example.test'},a,403)
+  await call('admin/push',{},a,403)
+  await call('admin/live',null,a,403)
+  await call('customer/orders',null,a,401)
+  assert.equal(mails.length,sent)
+  await call('admin/end-preview',{},a)
+  await call('admin/orders',null,a,401)
+  t.mock.timers.enable({apis:['Date'],now:Date.now()+61*60000})
+  await call('admin/orders',null,b,401)
+})
+
 test('Supabase email templates match the app emails',()=>{
   for(const [name,html] of Object.entries(require('./emails.cjs').templates())){
     assert.equal(html.split('href="{{ .ConfirmationURL }}"').length,2)
