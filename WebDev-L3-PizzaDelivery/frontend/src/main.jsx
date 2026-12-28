@@ -22,6 +22,8 @@ const groups=['Base','Sauce','Cheese','Vegetables']
 const blank=[0,5,10]
 const listed=(recipes,ids)=>recipes.find(r=>r.picks.length===ids.length&&r.picks.every(id=>ids.includes(id)))
 const nameOf=(recipes,ids)=>listed(recipes,ids)?.title||'Custom pizza'
+// The kitchen's menu includes hidden pizzas. An expired kitchen session still gets the public one.
+const loadMenu=admin=>admin?api('admin/menu').catch(()=>api('menu')):api('menu')
 const newPizza={picks:blank,title:null,price:null,idea:0}
 async function bearer(){
  const session=saved()
@@ -177,7 +179,7 @@ function App(){
    const refresh=async all=>{
      setAlerts(alertState())
      try{
-      const m=await api('menu')
+      const m=await loadMenu(admin)
       if(active)setMenu(m)
       if(session&&(all||page==='orders')){
        const result=await api((admin?'admin':'customer')+'/orders').catch(e=>{if(page==='orders')throw e})
@@ -246,6 +248,7 @@ function App(){
  const cost=ids=>listed(recipes,ids)?.price??sum(ids)
  const describe=ids=>ids.map(i=>items[i].name).join(' · ')
  const title=ids=>nameOf(recipes,ids)
+ const onMenu=recipes.filter(r=>!r.hidden).length
  const recipeKey=[...picks].sort((a,b)=>a-b).join()
  // Stock already reserved by this customer must not block their own retry.
  const soldOut=held===recipeKey?[]:picks.filter(i=>!counts[i])
@@ -329,7 +332,7 @@ function App(){
      run(async()=>{await api('admin/team/remove',{email});setTeam(await api('admin/team'));setNotice(email+' was removed')})
  }
  // Until the kitchen types its own, the name and price follow the ingredients.
- const ideas=suggestNames(draft.picks,recipes.filter(r=>r.id!==draft.id||!r.id).map(r=>r.title))
+ const ideas=suggestNames(draft.picks,recipes.filter(r=>r.id!==draft.id).map(r=>r.title))
  const draftTitle=draft.title??ideas[draft.idea%ideas.length]
  const draftPrice=draft.price??sum(draft.picks)
  const pickDraft=id=>{
@@ -341,19 +344,24 @@ function App(){
    e.preventDefault()
    run(async()=>{
      await api('admin/pizza',{id:draft.id,picks:draft.picks,title:draftTitle,price:Number(draftPrice)})
-     setMenu(await api('menu'));showMenu()
+     setMenu(await loadMenu(true));showMenu()
      setNotice(draftTitle.trim()+(draft.id?' was updated':' is on the menu'))
    })
  }
- const editPizza=r=>{setDraft(r?{...newPizza,id:r.id,picks:r.picks,title:r.title,price:r.price}:newPizza);go('pizzas')}
+ const editPizza=r=>{setDraft(r?{...newPizza,...r}:newPizza);go('pizzas')}
+ const hidePizza=r=>run(async()=>{await api('admin/pizza/hide',{id:r.id,hidden:!r.hidden});setMenu(await loadMenu(true));setNotice(r.title+(r.hidden?' is back on the menu':' is hidden from customers'))})
+ const resetPizza=()=>{
+   if(confirm('Put back the original name, ingredients and price?'))
+     run(async()=>{await api('admin/pizza/reset',{id:draft.id});setMenu(await loadMenu(true));showMenu();setNotice('Original pizza restored')})
+ }
  const removePizza=r=>{
    if(confirm('Remove '+r.title+' from the menu? Orders already placed are not affected.'))
-     run(async()=>{await api('admin/pizza/remove',{id:r.id});setMenu(await api('menu'));setNotice(r.title+' was removed')})
+     run(async()=>{await api('admin/pizza/remove',{id:r.id});setMenu(await loadMenu(true));setNotice(r.title+' was removed')})
  }
  const editStock=(e,id)=>{
    e.preventDefault()
    const value=Number(new FormData(e.currentTarget).get('value'))
-   run(async()=>{await api('admin/stock',{id,value});setMenu(await api('menu'));setNotice('Inventory updated')})
+   run(async()=>{await api('admin/stock',{id,value});setMenu(await loadMenu(true));setNotice('Inventory updated')})
  }
  const stockForm=(id,value)=><form className="stock" key={id+'-'+value} onSubmit={e=>editStock(e,id)}>
    <span>{id==='threshold'?'Low stock threshold':items[id].name}</span>
@@ -381,13 +389,14 @@ function App(){
   <Story admin={admin} counts={groups.map(g=>items.filter(x=>x.group===g).length)} onBuild={()=>admin?go('orders'):build()} onMenu={showMenu}/>
   <section className="wrap favourites" id="favourites">
   <div className="split"><h2>House <em>favourites</em></h2><div className="menu-tools">{admin&&<button className="red" onClick={()=>editPizza()}><Plus size={17}/> Add a pizza</button>}
-   <p>{recipes.length===6?'Six':recipes.length} to start from. Change anything.</p></div></div>
-  <div className="grid">{recipes.map(r=><article key={r.id||r.title}>
+   <p>{!onMenu?'Build your own, just how you like it.':(onMenu===6?'Six':onMenu)+' to start from. Change anything.'}</p></div></div>
+  <div className="grid">{recipes.map(r=><article key={r.id} className={r.hidden?'hidden':''}>
    <div className="art"><Pizza picks={r.picks}/></div>
    <div className="info"><div className="split"><h3>{r.title}</h3><b>{money(cost(r.picks))}</b></div>
+   {r.hidden&&<small>HIDDEN FROM CUSTOMERS</small>}
    <p>{describe(r.picks.slice(1))}</p>
    {!admin&&<button className="outline" onClick={()=>build(r.picks)}>Customise <Plus size={16}/></button>}
-   {admin&&r.id&&<div className="split"><button className="outline" disabled={busy} onClick={()=>editPizza(r)}>Edit</button><button disabled={busy} onClick={()=>removePizza(r)}>Remove</button></div>}</div>
+   {admin&&<div className="split manage"><button className="outline" disabled={busy} onClick={()=>editPizza(r)}>Edit</button><button disabled={busy} onClick={()=>hidePizza(r)}>{r.hidden?'Show':'Hide'}</button>{!r.house&&<button disabled={busy} onClick={()=>removePizza(r)}>Remove</button>}</div>}</div>
   </article>)}</div>
   </section>
   <section className="wrap craft">
@@ -454,6 +463,7 @@ function App(){
    <label>Price (₹)<input type="number" inputMode="numeric" min="49" max="4999" step="1" required value={draftPrice} onChange={e=>setDraft({...draft,price:e.target.value})}/></label>
    <div className="split hint"><small>Ingredients add up to {money(sum(draft.picks))}</small>
    {draft.price!==null&&<button type="button" onClick={()=>setDraft({...draft,price:null})}>Use {money(sum(draft.picks))}</button>}</div>
+   {draft.edited&&<button type="button" disabled={busy} onClick={resetPizza}>Reset to original</button>}
    <div className="split actions"><button type="button" onClick={showMenu}><ArrowLeft size={16}/> Back to menu</button><button className="red" disabled={busy}>{draft.id?'Save changes':'Add to menu'}</button></div>
   </div></form></>}
  {page==='team'&&<><h2>Kitchen team</h2>

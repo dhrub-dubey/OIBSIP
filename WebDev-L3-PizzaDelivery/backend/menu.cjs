@@ -13,7 +13,7 @@ const recipes = [
   ['Truffle Grove',3,2,2,[1,3,7]],
   ['Smoky Harvest',2,3,1,[3,4,5]],
   ['Olive Riviera',1,0,0,[0,2,3,7]]
-].map(([title,b,s,c,v])=>({title,picks:[b,5+s,10+c,...v.map(x=>14+x)]}))
+].map(([title,b,s,c,v],i)=>({id:'house-'+(i+1),title,picks:[b,5+s,10+c,...v.map(x=>14+x)]}))
 const stages=['Order Received','In Kitchen','Sent to Delivery']
 function quote(picks){
   if(!Array.isArray(picks)||picks.length<3||picks.length>11||new Set(picks).size!==picks.length||

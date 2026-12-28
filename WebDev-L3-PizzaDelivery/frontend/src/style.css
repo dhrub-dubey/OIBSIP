@@ -71,6 +71,9 @@ article:hover .pizza{transform:rotate(28deg) scale(1.06)}
 .info,.panel{padding:26px}
 .info{display:flex;flex-direction:column;flex:1}
 .info p{font-size:16px;flex:1}
+.hidden .art,.hidden .split:not(.manage),.hidden p{opacity:.4}
+.hidden .art{filter:grayscale(1)}
+.manage{justify-content:flex-start;gap:20px}
 .info b,.order h3 span{font-size:20px}
 .craft{display:grid;grid-template-columns:4fr 5fr 4fr;gap:26px clamp(26px,5vw,80px);align-items:center;padding:18vh 0 4vh}
 .craft p{font-size:19px;margin:0 0 28px}

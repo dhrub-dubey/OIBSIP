@@ -71,13 +71,20 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.get('/api/config',async(req,res)=>{
     res.json({local,push:push.key,supabase:auth?{url,key,google:await googleEnabled()}:null})
   })
-  // The built-in favourites, then the pizzas the kitchen added.
-  const menuPizzas=async t=>[...recipes,...(await t.list('pizzas')).sort((a,b)=>a.created-b.created)
-    .map(({_id,title,picks,price})=>({id:_id,title,picks,price}))]
-  app.get('/api/menu',async(req,res)=>{
-    const {stock,pizzas}=await db(async t=>({stock:await t.get('stock','menu'),pizzas:await menuPizzas(t)}))
-    res.json({demo,items,recipes:pizzas,stages,counts:stock.counts,threshold:stock.threshold})
-  })
+  // The six favourites with any kitchen edits, then the pizzas the kitchen added.
+  const menuPizzas=async(t,all)=>{
+    const rows=await t.list('pizzas'),house=id=>recipes.some(r=>r.id===id)
+    const show=(r,row)=>({id:r.id||r._id,title:row?.title||r.title,picks:row?.picks||r.picks,price:row?.price||quote(r.picks),hidden:!!row?.hidden})
+    return [...recipes.map(r=>{const row=rows.find(x=>x._id===r.id);return {...show(r,row),house:true,edited:!!row?.title}}),
+      ...rows.filter(r=>!house(r._id)).sort((a,b)=>a.created-b.created).map(r=>show(r,r))].filter(r=>all||!r.hidden)
+  }
+  const menu=async all=>{
+    const {stock,pizzas}=await db(async t=>({stock:await t.get('stock','menu'),pizzas:await menuPizzas(t,all)}))
+    return {demo,items,recipes:pizzas,stages,counts:stock.counts,threshold:stock.threshold}
+  }
+  app.get('/api/menu',async(req,res)=>res.json(await menu(false)))
+  // The kitchen also sees hidden pizzas.
+  app.get('/api/admin/menu',async(req,res)=>res.json(await menu(true)))
   app.post('/api/auth/:action',async(req,res)=>{
     const {action}=req.params
     ensure(!auth||action==='admin','Use Supabase sign in',403)
@@ -162,19 +169,41 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     ensure(title.length>=3&&title.length<=40&&/^[\p{L}\p{N}][\p{L}\p{N} '’&-]*$/u.test(title),'Use a name of 3–40 letters, numbers and spaces')
     ensure(Number.isInteger(price)&&price>=49&&price<=4999,'Use a price from ₹49 to ₹4999')
     await db(async t=>{
-      const old=id?await t.get('pizzas',String(id)):null
+      const all=await menuPizzas(t,true),old=all.find(r=>r.id===id)
       ensure(!id||old,'This pizza was removed',404)
-      const others=(await menuPizzas(t)).filter(r=>!old||r.id!==old._id)
+      // The original favourites stay reserved, so an edited one can always be reset.
+      const others=[...all,...recipes].filter(r=>!old||r.id!==old.id)
       ensure(![...others.map(r=>r.title.toLowerCase()),'custom pizza'].includes(title.toLowerCase()),'That name is already on the menu',409)
       const twin=find(others,picks)
       ensure(!twin,'The same ingredients are already on the menu as '+twin?.title,409)
-      ensure(old||others.length<recipes.length+30,'The menu is full. Remove a pizza first.',409)
-      await t.put('pizzas',{_id:old?._id||token().slice(0,20),title,picks:[...picks].sort((a,b)=>a-b),price,by:old?.by||req.user.email,created:old?.created||Date.now()})
+      ensure(old||all.length<recipes.length+30,'The menu is full. Remove a pizza first.',409)
+      const row=old&&await t.get('pizzas',old.id)
+      await t.put('pizzas',{by:req.user.email,created:Date.now(),...row,_id:old?.id||token().slice(0,20),title,picks:[...picks].sort((a,b)=>a-b),price})
+    })
+    announceAll()
+    res.json({ok:true})
+  })
+  app.post('/api/admin/pizza/hide',async(req,res)=>{
+    const id=String(req.body?.id||'')
+    await db(async t=>{
+      ensure((await menuPizzas(t,true)).some(r=>r.id===id),'This pizza was removed',404)
+      await t.put('pizzas',{...await t.get('pizzas',id),_id:id,hidden:req.body.hidden===true})
+    })
+    announceAll()
+    res.json({ok:true})
+  })
+  app.post('/api/admin/pizza/reset',async(req,res)=>{
+    const id=String(req.body?.id||'')
+    ensure(recipes.some(r=>r.id===id),'Only the original favourites can be reset')
+    await db(async t=>{
+      const row=await t.get('pizzas',id)
+      await t.put('pizzas',{_id:id,hidden:!!row?.hidden})
     })
     announceAll()
     res.json({ok:true})
   })
   app.post('/api/admin/pizza/remove',async(req,res)=>{
+    ensure(!recipes.some(r=>r.id===req.body?.id),'The original favourites can be hidden, not removed')
     await db(t=>t.remove('pizzas',String(req.body?.id||'')))
     announceAll()
     res.json({ok:true})
@@ -219,8 +248,10 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     await db(t=>t.remove('staff',String(req.body?.email||'')))
     res.json({ok:true})
   })
-  app.get('/api/customer/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{owner:req.user.subject||req.user.email,state:'paid'}))))
-  app.get('/api/admin/orders',async(req,res)=>res.json(await db(t=>t.list('orders',{state:'paid'}))))
+  // Orders keep the name they were placed under, whatever the menu says now.
+  const paidOrders=async filter=>(await db(t=>t.list('orders',{...filter,state:'paid'}))).map(o=>({...o,title:nameOf(o)}))
+  app.get('/api/customer/orders',async(req,res)=>res.json(await paidOrders({owner:req.user.subject||req.user.email})))
+  app.get('/api/admin/orders',async(req,res)=>res.json(await paidOrders({})))
   app.post('/api/customer/order',async(req,res)=>{
     const {picks,address,shown}=req.body
     let total
