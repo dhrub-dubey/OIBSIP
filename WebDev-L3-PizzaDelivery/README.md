@@ -20,13 +20,13 @@ Each sign-in starts fresh. The sample kitchen lasts up to an hour and clears on 
 
 ## How ordering works
 
-There are six house favourites. You can start with one of them or build a pizza from scratch using five bases, five sauces, four cheeses and eight vegetables. An order can have up to 20 pizzas in one checkout. The cart stays in the browser until you pay. The kitchen sets the price of a listed pizza. Once you change the recipe, the server adds up the individual ingredient prices.
+There are six house favourites. You can start with one of them or build a pizza from scratch using five bases, five sauces, four cheeses and eight vegetables. An order can have up to 20 pizzas in one checkout. The [cart](screenshots/05-summary.png) stays in the browser until you pay. The kitchen sets the price of a listed pizza. Once you change the recipe, the server adds up the individual ingredient prices.
 
 I reserve ingredients when checkout opens. That way two people can’t both buy the last base. Retrying the same cart reuses the reservation and Razorpay order and restarts the 15-minute timer. A successful payment keeps the deduction. If checkout is abandoned, the next stock check after expiry puts the ingredients back.
 
 Forno uses **Razorpay test mode** and prices in INR. The server checks the payment signature, order, currency, amount and capture status. A missing callback or a payment that arrives after the reservation expires still needs manual reconciliation.
 
-[See a ₹274 test order from checkout to dispatch](screenshots/README.md#test-payment-and-live-tracking)
+[See the ₹274 test payment and live order tracking](screenshots/README.md#test-payment-and-live-tracking)
 
 ## Following one order in two windows
 
@@ -104,10 +104,10 @@ My [Render Blueprint](../render.yaml) builds the app from this folder. The serve
 
 - **Pizza preview.** I used the same illustrated layers in the builder and the [home page animation](frontend/src/Story.jsx). The animation respects the browser’s reduced motion setting.
 - **Menu edits.** The kitchen can add, edit and hide pizzas. The six original recipes can be restored. Past orders keep their original names and prices. [Name suggestions](frontend/src/names.js) come from the selected ingredients.
-- **Overview.** The [sales figures](backend/overview.cjs) come from paid orders and stock. Days follow Indian time. The kitchen can select a day in the chart, list paid orders by month or year, and open any order from the list.
-- **Sold out.** A pizza can’t be ordered as listed when one of its ingredients runs out. Customers can still swap that ingredient. Restocking brings the pizza back on open pages.
-- **Profiles.** Customers can save a name, photo, addresses and favourites, and turn order notifications off. **Order now** on a favourite adds it to the cart and opens the order summary. The kitchen sees the name and photo with each order, but not the saved addresses or favourites. The browser shrinks the photo before upload. The [server](backend/profile.cjs) keeps profiles under the signed-in customer’s ID.
-- **Receipts.** The [PDF receipt](frontend/src/receipt.js) is made in the browser and says it is for a test payment.
+- **Overview.** The [sales figures](backend/overview.cjs) come from paid orders and stock. Days follow Indian time. The kitchen can select a day in the chart, list paid orders by month or year, and open any order from the list. See the [overview](screenshots/27-overview.png) and [past orders](screenshots/29-past-orders.png).
+- **Sold out.** A [sold-out pizza](screenshots/35-sold-out.png) can’t be ordered as listed when one of its ingredients runs out. Customers can still swap that ingredient. Restocking brings the pizza back on open pages.
+- **Profiles.** In their [profile](screenshots/26-profile.png), customers can save a name, photo, addresses and favourites, and turn order notifications off. **Order now** on a favourite adds it to the cart and opens the order summary. The kitchen sees the name and photo with each order, but not the saved addresses or favourites. The browser shrinks the photo before upload. The [server](backend/profile.cjs) keeps profiles under the signed-in customer’s ID.
+- **Receipts.** The [PDF receipt](frontend/src/receipt.js) is made in the browser and says it is for a test payment. Here is a [sample](screenshots/36-receipt.png).
 - **Order updates.** The [Express server](backend/server.cjs) tells open pages when something changes. They also check every five seconds. [Web push](backend/push.cjs) is optional and can notify a signed-in user with the tab closed while the browser is running.
 - **Kitchen alerts.** Stock is checked shortly after a change and once a minute. The [email templates](backend/emails.cjs) cover low stock, paid orders and staff logins. In the private kitchen, team members can invite other staff. Only the owner can remove them.
 - **Storage and sessions.** [MongoDB transactions](backend/store.cjs) keep orders and stock together. The [online demo](backend/previews.cjs) has a separate in-memory store per sign-in. [Local password handling](backend/services.cjs) uses scrypt. Forno’s own verification and reset links expire after 30 minutes.
