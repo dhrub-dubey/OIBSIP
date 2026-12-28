@@ -1,75 +1,94 @@
-# Forno — Pizza Delivery Full-Stack Application
+# Forno · Pizza Delivery Full-Stack Application
 
-Dhrub Dubey · Web Development and Designing · Level 3 · Task 1
+Dhrub Dubey · Oasis Infobyte · Web Development and Designing · Level 3, Task 1
 
-[Open Forno](https://forno-dhrub.onrender.com/) · [View screenshots and test results](screenshots/README.md)
+[Open Forno](https://forno-dhrub.onrender.com/) · [Kitchen sign in](https://forno-dhrub.onrender.com/#kitchen) · [Screenshots and test results](screenshots/README.md)
 
-## Try the kitchen
+I built Forno around what happens after someone places an order. The kitchen needs to know which ingredients are still available, and the customer needs to know when the pizza is on its way. Both screens update as the order moves from **Order Received** to **In Kitchen** to **Sent to Delivery**.
 
-Open [Kitchen sign in](https://forno-dhrub.onrender.com/#kitchen) in a separate tab or private window. The same demo credentials work on Render and in the local demo.
+## Demo kitchen
 
 | Email | Password |
 | --- | --- |
 | `admin@forno.test` | `FornoDemo123!` |
 
-On Render, advance a sample order, change a stock count or edit a pizza. Each sign-in starts a separate kitchen with three fictional orders. Changes last up to one hour and reset on sign-out or server restart. Staff management and notifications are disabled. Live customer orders are visible only to the private kitchen team.
+The same login works on the website and in the local demo. On [Render](https://forno-dhrub.onrender.com/#kitchen), I gave each visitor a separate kitchen with three sample orders, one at each stage. Try moving the first order to **In Kitchen**, changing a stock count under **Inventory**, or editing a pizza on the **Menu**.
 
-To see your own order move through both dashboards, run the local demo below.
+Each sign-in starts fresh. The sample kitchen lasts up to an hour and clears on sign-out or server restart. It has no access to customer orders, staff accounts or notifications. To follow an order you placed yourself, use the [two-window demo](#following-one-order-in-two-windows).
 
-![Forno pizza builder with selected toppings](screenshots/04-toppings.png)
+![Forno’s pizza builder showing the toppings on a Spicy Napoli](screenshots/04-toppings.png)
 
-## Objective
+## How ordering works
 
-Let customers build and order a pizza, then follow it through the kitchen. Kitchen staff manage ingredient availability and dispatch orders. This project uses INR and accepts test transactions only.
+There are six house favourites. You can start with one of them or build a pizza from scratch using five bases, five sauces, four cheeses and eight vegetables. Each order is for one pizza. The kitchen sets the price of a listed pizza. Once you change the recipe, the server adds up the individual ingredient prices.
 
-## Try the local demo
+I reserve ingredients when checkout opens. That way two people can’t both buy the last base. Retrying the same pizza reuses the reservation and Razorpay order and restarts the 15-minute timer. A successful payment keeps the deduction. If checkout is abandoned, the next stock check after expiry puts the ingredients back.
 
-Install Node.js 22.13 or newer. Run these commands from this folder or double-click Start-Demo.cmd in Windows.
+Forno uses **Razorpay test mode** and prices in INR. The server checks the payment signature, order, currency, amount and capture status. A missing callback or a payment that arrives after the reservation expires still needs manual reconciliation.
+
+[See a ₹274 test order from checkout to dispatch](screenshots/README.md#test-payment-and-live-tracking)
+
+## Following one order in two windows
+
+I use this setup to test both sides of the same order. It runs on Node.js 22.13 or newer with npm. On Windows, double-click [Start-Demo.cmd](Start-Demo.cmd) or run these commands from the project folder.
 
 ```powershell
 npm.cmd install
-npm.cmd test
 npm.cmd run demo
 ```
 
-Open http://localhost:3000 and keep the terminal running. Stop with Ctrl+C. The demo binds to loopback. All accounts, orders and inventory reset when the server stops. Use fictional data. Local mode uses temporary sessions, prints email to the terminal, shows account links in the browser, and simulates payment success.
+1. Open [Forno locally](http://localhost:3000). Choose **Sign in → Register**, enter a fictional email and a password with at least eight characters and a number, then open the demo verification link.
+2. Sign in, customise a pizza, enter a sample address and choose **Simulate success**. Leave **My orders** open.
+3. Open the [local kitchen](http://localhost:3000/#kitchen) in a private window and sign in with the demo credentials above. Advance the order twice and watch the customer window update.
+4. Under **Inventory**, reduce an ingredient below the alert threshold. The stock email appears in the terminal. You can also sign out of the customer window and try **Forgot password**.
 
-1. Choose Sign in → Register. Use a sample address and a password with 8+ characters and a digit. Open the demo email link, verify and sign in.
-2. Customise a favourite or start from scratch. Pick one of five bases, one of five sauces, cheese and any vegetables. Review the price, enter a sample delivery address and simulate success.
-3. In a private window, open the same local site. Choose Kitchen sign in in the footer and use the demo credentials above.
-4. Advance the order twice. The customer's page updates without a refresh. Inventory shows the reserved quantities. Set stock below the threshold and the alert appears in the server terminal a moment later.
-5. Sign out to test Forgot password. Resetting the password invalidates previous customer sessions.
+The demo keeps everything in memory and simulates payments and email. Pressing Ctrl+C stops the server and clears the demo data.
 
-## Run with persistent local MongoDB
+## How I run Forno
 
-Run `npm.cmd run local` after installing dependencies. Open http://localhost:3001 by default. If .env sets LOCAL_PORT=3000 to match the Supabase Site URL, open http://localhost:3000 instead and keep the temporary demo stopped. Stop the server with Ctrl+C. This starts a dedicated single-node MongoDB replica set on loopback port 27027. The installed MongoDB service on port 27017 is unchanged. On Windows the launcher looks in Program Files under MongoDB/Server. Set MONGOD_PATH in .env to override the executable. Data lives in %LOCALAPPDATA%/Forno/mongo, outside Git. The database name is forno_local.
+I use React and Vite for the interface and Express for the API. On Render, Express serves both from the same address. MongoDB stores orders, stock and menu changes. Supabase handles customer sign-in, while the kitchen has its own login.
 
-This is a development environment with no MongoDB password, simulated payments, console stock alerts and the same kitchen demo credentials as above. Use fictional data on a trusted machine. Orders and inventory survive restarts. Without Supabase, local customer records persist too, and verification and recovery links appear in the browser. Sign in again after restarting the server.
+### Local MongoDB
 
-## Optional customer authentication with Supabase
+When I want orders and stock to survive a restart, I run `npm.cmd run local` with MongoDB installed. This still uses simulated payments and the demo kitchen login. The default address is [localhost:3001](http://localhost:3001).
 
-Use a dedicated Supabase project. No Supabase database tables are needed. MongoDB remains the store for orders and inventory. The kitchen login stays separate.
+The [local launcher](backend/local.cjs) starts a single-node replica set on `127.0.0.1:27027` and leaves the MongoDB service on port 27017 alone. The database is `forno_local`. On Windows the files live in `%LOCALAPPDATA%\Forno\mongo`. If MongoDB is installed outside the usual Program Files folder, `MONGOD_PATH` points to the executable.
 
-1. If .env does not exist, copy .env.example to .env. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to the project URL and the key beginning with sb_publishable_. Only these public values and the Google enable flag are returned to the client. Never enter a secret or service role key.
-2. Enable email sign-in and Confirm Email. Match LOCAL_PORT to the Supabase Site URL. For the default http://localhost:3000 set LOCAL_PORT=3000, or allow http://localhost:3001/ in Redirect URLs for the other port. Add the exact configured app origin with a trailing slash when using npm start. Configure a mail sender in Supabase for delivery to external users. The Express SMTP settings handle inventory alerts separately. For matching emails, paste email-templates/confirm-sign-up.html and email-templates/reset-password.html into Authentication → Emails in Supabase.
-3. For [Google sign-in](https://supabase.com/docs/guides/auth/social-sign-in/auth-google), create a Google web OAuth client, register the callback URL displayed in the Supabase Google provider settings, and save the client ID and secret in Supabase. Enable the provider and use SUPABASE_GOOGLE=auto. Reload Forno after 30 seconds to pick up changes. Set the flag to false to hide Google sign-in locally.
-4. Restart with npm.cmd run local or use the configured version below. The temporary npm run demo mode always uses simulated email. Try a confirmed signup, password reset and Google sign-in, then place an order and check My orders. Customer tokens are stored per browser tab. The server verifies them with Supabase and scopes orders to the user ID. Orders from the older email-based login are separate.
+This instance has no database password. I use it on a trusted machine with sample data. Local accounts persist unless Supabase handles sign-in. Sessions end when the server stops.
 
-## Configured internship version
+### Server configuration
 
-Use this mode when recording the final project. It needs a MongoDB replica set, SMTP mailbox and Razorpay test account. Never commit .env or show secrets on screen.
+I keep local settings in `.env` and deployment settings in Render. The [example file](.env.example) lists the variables. The first command below creates a local copy if needed. The second generates a random value for `JWT_SECRET`.
 
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
-- Put the random output in JWT_SECRET. Set ADMIN_EMAIL and a unique ADMIN_PASSWORD of at least 12 characters. The kitchen account is configured separately from customer registration.
-- Set MONGODB_URI with a database name, for example a dedicated Atlas database named forno. Transactions require a replica set. Allow access for the server and provide read/write permissions for this database.
-- APP_URL must be the browser origin including the port. Use http://localhost:3000 locally. Set an HTTPS origin on a host. Express serves the built React frontend and API together.
-- Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM using your mail provider's verified sender and credentials. Use 465 for implicit TLS or 587 for STARTTLS. For Gmail use an app password. If the host blocks SMTP ports, as Render's free plan does, set BREVO_API_KEY with a sender verified in Brevo. The SMTP settings are then not needed.
-- Use RAZORPAY_KEY_ID beginning with rzp_test_ and its matching RAZORPAY_KEY_SECRET. The server captures an authorized payment itself if the account has not, and checks the signature, amount, currency, order and captured status.
-- LOW_STOCK sets the initial threshold. Subsequent changes are saved through Inventory. Run one always-on server for the scheduled job.
+| Setting | How Forno uses it |
+| --- | --- |
+| `APP_URL` | The browser origin, including the port locally. My Render deployment uses `https://forno-dhrub.onrender.com`. |
+| `MONGODB_URI` | A connection string including the database name. Inventory and order updates use transactions, so the server needs read/write access to a replica set. |
+| `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The signing secret and the private kitchen owner login. The owner password needs at least 12 characters. The public demo has its own separate login. |
+| `MAIL_FROM`, `BREVO_API_KEY` | A verified sender and the Brevo key for kitchen emails over HTTPS. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | The SMTP alternative to Brevo, with the same `MAIL_FROM`. Port 465 uses implicit TLS and 587 uses STARTTLS. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | A matching pair of Razorpay test keys. The ID starts with `rzp_test_`. |
+| `LOW_STOCK` | The initial alert threshold, normally 20. After the first run, changes made in **Inventory** are stored in MongoDB. |
+
+### Customer sign-in
+
+For email verification and [Google sign-in](https://supabase.com/docs/guides/auth/social-sign-in/auth-google), I use Supabase Auth. No application tables are needed in Supabase. The server verifies the customer session and looks up orders by user ID. Older local accounts are separate.
+
+- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` connect the app to the project. The publishable key starts with `sb_publishable_`.
+- Email sign-in and **Confirm Email** are enabled. The site URL and allowed redirects match the app address, including the trailing slash on redirects. For local testing, I use `LOCAL_PORT=3000` with the temporary demo stopped, or allow `http://localhost:3001/`.
+- Supabase sends account emails through its own mail settings. The [verification](email-templates/confirm-sign-up.html) and [reset](email-templates/reset-password.html) templates are in this repo.
+- The Google OAuth client uses the callback URL shown in Supabase. Its client ID and secret stay in Supabase. With `SUPABASE_GOOGLE=auto`, Forno checks whether Google is enabled every 30 seconds. Setting it to `false` hides the button.
+
+The optional `SUPABASE_SECRET_KEY` stays on the server. After a failed password login, Forno can suggest Google or open registration with the email filled in. This can reveal whether an address has an account or uses Google. Without the key, or if the lookup fails, Forno gives general sign-in guidance.
+
+### Running with the connected services
+
+After installing dependencies and filling in the settings, I use these commands to check the connections, build React and start Express.
 
 ```powershell
 npm.cmd run check
@@ -77,41 +96,24 @@ npm.cmd run build
 npm.cmd start
 ```
 
-npm.cmd run check tests MongoDB, email sign-in, Razorpay and Supabase without printing any secret. Add -- --send-mail to send a test message to ADMIN_EMAIL.
+The check covers MongoDB, mail, Razorpay and Supabase when enabled. `npm.cmd run check -- --send-mail` also sends a test message to the kitchen owner.
 
-## Deploy on Render
+My [Render Blueprint](../render.yaml) builds the app from this folder. The server needs access through Atlas Network Access, and the Render URL needs to be allowed in Supabase. The free service can take a little time to wake up. Scheduled stock checks pause while it sleeps and resume once it’s running.
 
-Optional sign-in guidance uses a server-only Supabase secret key (`sb_secret_…`). Set `SUPABASE_SECRET_KEY` in the Render service environment only if you accept that visitors can infer account membership and Google linkage. Never commit it or put it in the frontend. After a failed password login, the server checks the Supabase Auth directory. A missing account opens registration with the email filled in. A linked Google account gets a sign-in suggestion. Without the key or if the lookup fails, the form stays on sign-in with general guidance.
+## A few implementation details
 
-render.yaml in the repository root describes one free web service that serves the React build and the API. Create it in Render as a Blueprint from the GitHub repository and enter the secret values when asked.
+- **Pizza preview.** I used the same illustrated layers in the builder and the [home page animation](frontend/src/Story.jsx). The animation respects the browser’s reduced motion setting.
+- **Menu edits.** The kitchen can add, edit and hide pizzas. The six original recipes can be restored. Past orders keep their original names and prices. [Name suggestions](frontend/src/names.js) come from the selected ingredients.
+- **Order updates.** The [Express server](backend/server.cjs) tells open pages when something changes. They also check every five seconds. [Web push](backend/push.cjs) is optional and can notify a signed-in user with the tab closed while the browser is running.
+- **Kitchen alerts.** Stock is checked shortly after a change and once a minute. The [email templates](backend/emails.cjs) cover low stock, paid orders and staff logins. In the private kitchen, team members can invite other staff. Only the owner can remove them.
+- **Storage and sessions.** [MongoDB transactions](backend/store.cjs) keep orders and stock together. The [online demo](backend/previews.cjs) has a separate in-memory store per sign-in. [Local password handling](backend/services.cjs) uses scrypt. Forno’s own verification and reset links expire after 30 minutes.
 
-- Use an Atlas database and allow the host in Atlas Network Access.
-- Set APP_URL to the HTTPS address Render assigns. Add the same address with a trailing slash to the Supabase redirect URLs.
-- The free service sleeps after 15 minutes without visitors, and the stock job sleeps with it. The job runs again within a minute of the next visit. The first visit after a sleep takes about a minute.
+## Tests
 
-## Implementation and outcome
-
-- frontend/src contains React views, responsive CSS and an original layered canvas pizza illustration. The server supplies the catalogue and prices.
-- frontend/src/Story.jsx is the scroll scene on the home page. It moves the same illustrated layers in 3D as the page scrolls, and respects the reduced motion setting.
-- backend/menu.cjs defines six recipes and validates ingredient combinations. The server recalculates totals and limits each order to one pizza.
-- Kitchen members manage the menu from the menu itself. They can add pizzas with a name and price they choose, and edit or hide any pizza. The six original favourites can be reset but not removed. Orders keep the name and price they were placed with. frontend/src/names.js suggests names from the ingredients using rules, with no outside service. A kitchen price covers that pizza as listed. Once a customer changes it, each ingredient is priced on its own.
-- backend/server.cjs handles access controls, order transitions, inventory and the stock check, which runs about a second after stock changes and again every minute. Each ingredient is reserved once at checkout. Retrying the same pizza reuses the open reservation and Razorpay order and restarts its 15-minute window. Abandoned reservations return to stock after 15 minutes on the next scheduled check. Paid orders retain that deduction.
-- backend/services.cjs handles scrypt password storage, JWT sessions, email and Razorpay test requests. Account links expire in 30 minutes.
-- backend/emails.cjs builds the kitchen emails: low inventory with the full stock table, new paid orders, and logins for new team members. It also builds the account emails in email-templates.
-- The kitchen owner's login comes from ADMIN_EMAIL and ADMIN_PASSWORD. Anyone signed in to the kitchen can add team members on the Team page. Forno emails each one a generated password and stores only its hash. Members get the same stock and order emails. Only the owner can remove members, and removal takes effect at once.
-- Order and stock changes reach open pages at once over a streaming connection. Pages also check every five seconds as a backup.
-- Customers and kitchen members can turn on system notifications from the orders page. They use web push (backend/push.cjs), so they arrive even when the Forno tab is asleep or closed, as long as the browser is running. The push keys are created on first start and kept in the database. Signing out stops them.
-- backend/store.cjs provides a transactional MongoDB store and a separate in-memory demo store.
-- backend/test.cjs exercises the demo API including duplicate confirmation, access controls, stock exhaustion, status updates and password resets.
+`npm.cmd test` runs the [demo API tests](backend/test.cjs) and [configured server tests](backend/configured.test.cjs). They cover pricing, duplicate payment confirmations, stock limits, password resets, kitchen permissions and isolation between demo sessions. The configured tests use stand-ins for external services.
 
 ## Credits
 
 - Photos in frontend/src/photos are free under the [Unsplash License](https://unsplash.com/license): [pizza in a wood-fired oven](https://unsplash.com/photos/pizza-baking-in-wood-fired-oven-vHRFraV4U00) by Fabrizio Pullara, [dough](https://unsplash.com/photos/person-holding-dough-4yzEtTQLdL4) by @artek123, and [flour](https://unsplash.com/photos/a-person-in-an-apron-sprinkling-flour-on-a-table-SEb14_nBjc4) by @maite_paternain.
 - The scroll scene takes its idea of a dish separating into labelled layers from the Emberbun design in the [MotionSites skills](https://motionsites.ai). The code, artwork and text here were made for Forno.
 - Fonts are Gloock and Instrument Sans from Google Fonts.
-
-## Before submission
-
-Test actual email delivery, password recovery, database persistence across restarts, Razorpay test success and cancellation, low-stock email and customer tracking with two browser sessions. Check desktop and mobile layouts. Record a 3–10 minute walkthrough starting with a two-second title card showing Dhrub Dubey, Web Development and Designing, and Pizza Delivery Full-Stack Application.
-
-This is a test project. A lost payment callback or a payment after reservation expiry requires manual reconciliation. Add webhook reconciliation before considering real transactions. Keep test mode enabled for this assignment.
