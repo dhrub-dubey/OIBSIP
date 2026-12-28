@@ -115,5 +115,5 @@ My [Render Blueprint](../render.yaml) builds the app from this folder. The serve
 ## Credits
 
 - Photos in frontend/src/photos are free under the [Unsplash License](https://unsplash.com/license): [pizza in a wood-fired oven](https://unsplash.com/photos/pizza-baking-in-wood-fired-oven-vHRFraV4U00) by Fabrizio Pullara, [dough](https://unsplash.com/photos/person-holding-dough-4yzEtTQLdL4) by @artek123, and [flour](https://unsplash.com/photos/a-person-in-an-apron-sprinkling-flour-on-a-table-SEb14_nBjc4) by @maite_paternain.
-- The scroll scene takes its idea of a dish separating into labelled layers from the Emberbun design in the [MotionSites skills](https://motionsites.ai). The code, artwork and text here were made for Forno.
+- The Emberbun design inspired the way the pizza separates into layers as you scroll.
 - Fonts are Gloock and Instrument Sans from Google Fonts.
