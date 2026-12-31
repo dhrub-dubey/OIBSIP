@@ -555,7 +555,7 @@ function App(){
   {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" defaultValue={registrationEmail} required/></label>}
   {!['forgot','verify'].includes(page)&&<Password/>}
   {['reset','register'].includes(page)&&<p>Use at least 8 characters including a number.</p>}
-  {page==='admin'&&<p>Demo login · admin@forno.test / FornoDemo123!{!demo&&' · Opens a private sample kitchen.'}</p>}
+  {page==='admin'&&<p>Demo login · admin@forno.test / FornoDemo123!</p>}
   <button disabled={busy} className="red">{{login:'Sign in',admin:'Sign in',forgot:'Send reset link',register:'Register',verify:'Verify email',reset:'Save password'}[page]}</button>
   {page==='login'?<div className="split"><button type="button" onClick={()=>go('register')}>Register</button><button type="button" onClick={()=>go('forgot')}>Forgot password?</button></div>:<button type="button" onClick={()=>go('login')}>Customer sign in</button>}
   {page==='login'&&<p className="staff">Got a kitchen login by email? <button type="button" onClick={()=>go('admin')}>Kitchen sign in</button></p>}
@@ -604,8 +604,8 @@ function App(){
   <label>Email<input name="email" type="email" required maxLength="254" placeholder="name@example.com"/></label>
   <button className="red" disabled={busy}>{busy?'Sending…':'Send login'}</button></form>
  {team&&<section className="panel order"><h3>Members</h3>{team.members.map(m=><div key={m.email} className="member">
-  <span>{m.email}<small>{m.owner?'Owner':'Added by '+m.by}</small></span>
-  {!m.owner&&<button disabled={busy} onClick={()=>invite(m.email)}>New password</button>}
+  <span>{m.email}<small>{m.owner?'Owner':m.shared?'Public login from the README':'Added by '+m.by}</small></span>
+  {!m.owner&&!m.shared&&<button disabled={busy} onClick={()=>invite(m.email)}>New password</button>}
   {!m.owner&&team.owner&&<button disabled={busy} onClick={()=>removeMember(m.email)}>Remove</button>}</div>)}</section>}</>}
  </main>
  <footer className="wrap split"><span>Forno Pizza Kitchen · {preview?'Demo kitchen':config.local?'Local MongoDB':demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>

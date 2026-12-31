@@ -12,6 +12,6 @@ I built **Forno** for the Pizza Delivery Full-Stack Application task. Customers 
 | --- | --- |
 | `admin@forno.test` | `FornoDemo123!` |
 
-The same login works online and locally. The online kitchen opens with three sample orders, so you can try the controls without changing anyone else’s data.
+The same login works online and locally. Online, it opens the real kitchen with live orders and stock, so please use a sample name and address when you order.
 
 For a walkthrough using your own order in both windows, see the [project README](WebDev-L3-PizzaDelivery/README.md#following-one-order-in-two-windows).

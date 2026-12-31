@@ -8,7 +8,8 @@ const {items,recipes}=require('./menu.cjs')
 const secret='razorpay-secret'
 const mails=[],brevo=[],payments={}
 let mailDown=false,captures=0,created=0
-require.cache[require.resolve('./store.cjs')].exports=()=>connect(true)
+let kept
+require.cache[require.resolve('./store.cjs')].exports=demo=>!demo&&kept||connect(true)
 require('nodemailer').createTransport=()=>({sendMail:async m=>{if(mailDown)throw Error('SMTP down');mails.push(m)}})
 const realFetch=fetch
 globalThis.fetch=async(url,options={})=>{
@@ -70,7 +71,7 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   mailDown=true
   await call('admin/team',{email:'cook@example.test'},admin,502)
   mailDown=false
-  assert.equal((await call('admin/team',null,admin)).members.length,1)
+  assert.equal((await call('admin/team',null,admin)).members.length,2)
   const added=await call('admin/team',{email:'cook@example.test'},admin)
   assert.equal(added.password,undefined)
   const [login]=about('kitchen login')
@@ -89,6 +90,7 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   assert.equal(alerts().length,1)
   assert.equal(about('Low inventory').filter(m=>m.to==='cook@example.test').length,1)
   assert.match(alerts()[0].text,/Classic hand-tossed — 19/)
+  assert.ok(!mails.some(m=>m.to==='admin@forno.test'))
   assert.equal(alerts()[0].subject,'Forno | Low inventory: Classic hand-tossed (19 left)')
   const {html}=alerts()[0]
   for(const item of items)assert.ok(html.includes('>'+item.name.replace('&','&amp;')+'</td>'),item.name)
@@ -116,7 +118,56 @@ test('configured checkout, JWT sessions and stock alerts',async t=>{
   assert.equal((await call('menu')).counts[5],held+1)
 })
 
-test('public kitchen uses fresh sample data and cannot access live orders, staff or notifications',async t=>{
+test('the README login works as a kitchen member until the owner removes it',async t=>{
+  kept=await connect(true)
+  t.after(()=>{kept=null})
+  await kept(x=>x.put('orders',{_id:'live1',state:'paid',stage:0,created:Date.now(),owner:'ann',contact:'ann@example.test',address:'Demo street',title:'Margherita',picks:recipes[0].picks,total:264}))
+  const open=async()=>{
+    const {server}=await start(false,0,{supabase:{}})
+    await once(server,'listening')
+    return {close:()=>new Promise(r=>{server.close(r);server.closeAllConnections()}),call:async(path,body,token='',status=200)=>{
+      const res=await realFetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{method:body?'POST':'GET',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)})
+      assert.equal(res.status,status,path)
+      return res.json()
+    }}
+  }
+  const login={email:'admin@forno.test',password:'FornoDemo123!'},owner={email:'kitchen@example.test',password:'Kitchen-password-1'}
+  let app=await open(),{call}=app
+  await call('auth/admin',{...login,password:'wrong'},'',401)
+  const live=(await call('auth/admin',owner)).token,shared=await call('auth/admin',login)
+  assert.equal(shared.preview,undefined)
+  // It sees and changes the same kitchen as the owner.
+  assert.deepEqual((await call('admin/orders',null,shared.token)).map(o=>o.contact),['ann@example.test'])
+  await call('admin/status/live1',{stage:1},shared.token)
+  await call('admin/stock',{id:0,value:44},shared.token)
+  await call('admin/pizza/hide',{id:'house-1',hidden:true},shared.token)
+  assert.equal((await call('admin/orders',null,live))[0].stage,1)
+  assert.deepEqual([(await call('menu')).counts[0],(await call('menu')).recipes.length],[44,5])
+  assert.equal((await call('admin/team',null,shared.token)).owner,false)
+  await call('admin/team/remove',{email:login.email},shared.token,403)
+  // Its password is public, so nobody can change it, and no email goes to it.
+  await call('admin/team',{email:login.email},shared.token,403)
+  await call('admin/team',{email:login.email},live,400)
+  // Removing it works at once and survives a restart. The login then opens the sample kitchen.
+  await call('admin/team/remove',{email:login.email},live)
+  await call('admin/orders',null,shared.token,403)
+  await app.close()
+  app=await open();call=app.call
+  t.after(()=>app.close())
+  assert.equal((await call('admin/team',null,live)).members.length,1)
+  const sample=await call('auth/admin',login)
+  assert.ok(sample.preview)
+  assert.ok(!(await call('admin/orders',null,sample.token)).some(o=>o._id==='live1'))
+  // The owner can bring it back. The old session stays closed.
+  await call('admin/team',{email:login.email},sample.token,403)
+  await call('admin/team',{email:login.email},live)
+  await call('admin/orders',null,shared.token,403)
+  assert.equal((await call('admin/orders',null,(await call('auth/admin',login)).token))[0]._id,'live1')
+  assert.ok(!mails.some(m=>m.to===login.email))
+})
+
+test('without team access, the README login only opens fresh sample data',async t=>{
   const {server}=await start(false,0,{supabase:{}})
   t.after(()=>server.close())
   await once(server,'listening')
@@ -128,6 +179,7 @@ test('public kitchen uses fresh sample data and cannot access live orders, staff
   }
   const login={email:'admin@forno.test',password:'FornoDemo123!'}
   const live=(await call('auth/admin',{email:'kitchen@example.test',password:'Kitchen-password-1'})).token
+  await call('admin/team/remove',{email:login.email},live)
   await call('auth/admin',{...login,password:'wrong'},'',401)
   const first=await call('auth/admin',login)
   const a=first.token,b=(await call('auth/admin',login)).token

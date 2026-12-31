@@ -25,6 +25,14 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   await db(async t=>{
     if(!await t.get('stock','menu'))await t.put('stock',{_id:'menu',counts:items.map(()=>50),threshold,alerted:[]})
   })
+  // The login in the README is a kitchen member that the owner can remove. It is added once, so a removal survives restarts.
+  const shareLogin=async t=>t.put('staff',{_id:demoLogin.email,password:sharedPassword,version:token().slice(0,16),by:svc.admin,created:Date.now(),sent:0})
+  const sharedPassword=demo?null:await hash(demoLogin.password)
+  if(!demo)await db(async t=>{
+    if(await t.get('settings','shared-login'))return
+    await shareLogin(t)
+    await t.put('settings',{_id:'shared-login'})
+  })
   const push=await webPush(db,svc,deliver)
   app.disable('x-powered-by')
   app.use('/api/customer/profile',express.json({limit:'64kb'}))
@@ -165,7 +173,8 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
     if(action==='login'||action==='admin'){
       const admin=action==='admin'
-      if(!demo&&admin&&email===demoLogin.email){
+      // Without its place in the team, the README login opens a sample kitchen instead.
+      if(!demo&&admin&&email===demoLogin.email&&!await db(t=>t.get('staff',email))){
         ensure(password===demoLogin.password,'Incorrect email or password',401)
         return res.json({email,role:'admin',preview:true,token:await previews.open()})
       }
@@ -271,7 +280,8 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   async function mailTeam({subject,text,html}){
     await svc.mail(svc.admin,subject,text,html)
     const staff=await db(t=>t.list('staff'))
-    const sent=await Promise.allSettled(staff.map(m=>svc.mail(m._id,subject,text,html)))
+    // The README login has no mailbox.
+    const sent=await Promise.allSettled(staff.filter(m=>m._id!==demoLogin.email).map(m=>svc.mail(m._id,subject,text,html)))
     for(const r of sent)if(r.status==='rejected')console.error('Team email failed:',r.reason.message)
   }
   const isOwner=req=>!req.user.member
@@ -279,13 +289,21 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.get('/api/admin/team',async(req,res)=>{
     const staff=await db(t=>t.list('staff'))
     res.json({owner:isOwner(req),members:[{email:svc.admin,owner:true},
-      ...staff.sort((a,b)=>a.created-b.created).map(m=>({email:m._id,by:m.by}))]})
+      ...staff.sort((a,b)=>a.created-b.created).map(m=>({email:m._id,by:m.by,shared:m._id===demoLogin.email||undefined}))]})
   })
   // Adds a member, or sends an existing one a new password. The password is only ever sent to that person.
   app.post('/api/admin/team',async(req,res)=>{
     const email=String(req.body?.email||'').trim().toLowerCase()
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
-    ensure(email!==svc.admin&&email!==demoLogin.email,'Reserved kitchen account')
+    ensure(email!==svc.admin,'Reserved kitchen account')
+    if(email===demoLogin.email){
+      ensure(isOwner(req),'Only the owner can add the README login',403)
+      await db(async t=>{
+        ensure(!await t.get('staff',email),'The README login is already on the team and keeps its password')
+        await shareLogin(t)
+      })
+      return res.json({message:'The README login can use this kitchen again.'})
+    }
     ensure(!inviting.has(email),'Already sending. Wait a moment.',409)
     inviting.add(email)
     try{

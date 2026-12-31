@@ -12,9 +12,9 @@ I built Forno around what happens after someone places an order. The kitchen nee
 | --- | --- |
 | `admin@forno.test` | `FornoDemo123!` |
 
-The same login works on the website and in the local demo. On [Render](https://forno-dhrub.onrender.com/#kitchen), I gave each visitor a separate kitchen with three sample orders, one at each stage, and a made-up week of sales for the **Overview**. Try moving the first order to **In Kitchen**, changing a stock count under **Inventory**, or editing a pizza on the **Menu**.
+The same login works on the website and in the local demo. On [Render](https://forno-dhrub.onrender.com/#kitchen) it opens the real Forno kitchen as a team member, with live orders, sales, stock and the menu. Place an order as a customer in another window, then find it under **Orders** and move it to **In Kitchen**.
 
-Each sign-in starts fresh. The sample kitchen lasts up to an hour and clears on sign-out or server restart. It has no access to customer orders, staff accounts or notifications. To follow an order you placed yourself, use the [two-window demo](#following-one-order-in-two-windows).
+Everyone who uses this login shares the same kitchen, so changes are real and visible to other visitors. Please use a sample name and address when you order. To try both sides on your own machine, use the [two-window demo](#following-one-order-in-two-windows).
 
 ![Forno’s pizza builder showing the toppings on a Spicy Napoli](screenshots/04-toppings.png)
 
@@ -69,7 +69,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 | --- | --- |
 | `APP_URL` | The browser origin, including the port locally. My Render deployment uses `https://forno-dhrub.onrender.com`. |
 | `MONGODB_URI` | A connection string including the database name. Inventory and order updates use transactions, so the server needs read/write access to a replica set. |
-| `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The signing secret and the private kitchen owner login. The owner password needs at least 12 characters. The public demo has its own separate login. |
+| `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The signing secret and the private kitchen owner login. The owner password needs at least 12 characters. The demo login above is a separate team member. |
 | `MAIL_FROM`, `BREVO_API_KEY` | A verified sender and the Brevo key for kitchen emails over HTTPS. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | The SMTP alternative to Brevo, with the same `MAIL_FROM`. Port 465 uses implicit TLS and 587 uses STARTTLS. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | A matching pair of Razorpay test keys. The ID starts with `rzp_test_`. |
@@ -109,12 +109,12 @@ My [Render Blueprint](../render.yaml) builds the app from this folder. The serve
 - **Profiles.** In their [profile](screenshots/26-profile.png), customers can save a name, photo, addresses and favourites, and turn order notifications off. **Order now** on a favourite adds it to the cart and opens the order summary. The kitchen sees the name and photo with each order, but not the saved addresses or favourites. The browser shrinks the photo before upload. The [server](backend/profile.cjs) keeps profiles under the signed-in customer’s ID.
 - **Receipts.** The [PDF receipt](frontend/src/receipt.js) is made in the browser and says it is for a test payment. Here is a [sample](screenshots/36-receipt.png).
 - **Order updates.** The [Express server](backend/server.cjs) tells open pages when something changes. They also check every five seconds. [Web push](backend/push.cjs) is optional and can notify a signed-in user with the tab closed while the browser is running.
-- **Kitchen alerts.** Stock is checked shortly after a change and once a minute. The [email templates](backend/emails.cjs) cover low stock, paid orders and staff logins. In the private kitchen, team members can invite other staff. Only the owner can remove them.
-- **Storage and sessions.** [MongoDB transactions](backend/store.cjs) keep orders and stock together. The [online demo](backend/previews.cjs) has a separate in-memory store per sign-in. [Local password handling](backend/services.cjs) uses scrypt. Forno’s own verification and reset links expire after 30 minutes.
+- **Kitchen alerts.** Stock is checked shortly after a change and once a minute. The [email templates](backend/emails.cjs) cover low stock, paid orders and staff logins. In the private kitchen, team members can invite other staff. Only the owner can remove them, including the public login above. It gets no emails.
+- **Storage and sessions.** [MongoDB transactions](backend/store.cjs) keep orders and stock together. If the owner removes the public login, it opens a [sample kitchen](backend/previews.cjs) kept in memory instead. [Local password handling](backend/services.cjs) uses scrypt. Forno’s own verification and reset links expire after 30 minutes.
 
 ## Tests
 
-`npm.cmd test` runs the [demo API tests](backend/test.cjs) and [configured server tests](backend/configured.test.cjs). They cover pricing, carts, sales figures, profiles, duplicate payment confirmations, stock limits, password resets, kitchen permissions and isolation between demo sessions. The configured tests use stand-ins for external services.
+`npm.cmd test` runs the [demo API tests](backend/test.cjs) and [configured server tests](backend/configured.test.cjs). They cover pricing, carts, sales figures, profiles, duplicate payment confirmations, stock limits, password resets, kitchen permissions, removal of the public login and isolation between sample kitchens. The configured tests use stand-ins for external services.
 
 ## Credits
 
