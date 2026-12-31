@@ -150,9 +150,20 @@ test('kitchen team logins, live updates and permissions',async t=>{
   await call('admin/team',{email:'ADMIN@forno.test'},owner,400)
   const {password}=await call('admin/team',{email:'Cook@example.test'},owner)
   assert.match(password,/^(\w{4}-){3}\w{4}$/)
-  await call('admin/team',{email:'cook@example.test'},owner,429)
+  await call('admin/team',{email:'cook@example.test'},owner,400)
   await call('auth/admin',{email:'cook@example.test',password:'wrong-password'},'',401)
-  const cook=(await call('auth/admin',{email:'cook@example.test',password})).token
+  const first=(await call('auth/admin',{email:'cook@example.test',password})).token
+  const chosen='Tomato-soup-7'
+  for(const bad of [{old:'wrong-password1',password:chosen},{password:chosen},{old:password,password:'short1'},{old:password,password:'no-numbers-here'},{old:password,password},{old:password,password:{}}])
+    await call('admin/password',bad,first,400)
+  await call('admin/password',{old:password,password:chosen},'',403)
+  await call('admin/password',{old:password,password:chosen},customer,403)
+  await call('admin/password',{old:'FornoDemo123!',password:chosen},owner,400)
+  // The new password works at once, and every older session and the old password stop working.
+  const cook=(await call('admin/password',{old:password,password:chosen},first)).token
+  await call('admin/orders',null,first,403)
+  await call('auth/admin',{email:'cook@example.test',password},'',401)
+  await call('auth/admin',{email:'cook@example.test',password:chosen})
   await call('admin/orders',null,cook)
   await call('customer/orders',null,cook,401)
   await call('admin/team',{email:'waiter@example.test'},cook)
@@ -185,7 +196,7 @@ test('kitchen team logins, live updates and permissions',async t=>{
 
   await call('admin/team/remove',{email:'cook@example.test'},owner)
   await call('admin/orders',null,cook,403)
-  await call('auth/admin',{email:'cook@example.test',password},'',401)
+  await call('auth/admin',{email:'cook@example.test',password:chosen},'',401)
   const again=await call('admin/team',{email:'cook@example.test'},owner)
   await call('admin/orders',null,cook,403)
   await call('auth/admin',{email:'cook@example.test',password:again.password})

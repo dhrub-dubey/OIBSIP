@@ -27,8 +27,8 @@ const groups=['Base','Sauce','Cheese','Vegetables']
 const blank=[0,5,10]
 const listed=(recipes,ids)=>recipes.find(r=>sameRecipe(r.picks,ids))
 const nameOf=(recipes,ids)=>listed(recipes,ids)?.title||'Custom pizza'
-// The kitchen's menu includes hidden pizzas. An expired kitchen session still gets the public one.
-const loadMenu=admin=>admin?api('admin/menu').catch(e=>{if(saved()?.preview)throw e;return api('menu')}):api('menu')
+// The kitchen's menu includes hidden pizzas. If it cannot load, the public one still does.
+const loadMenu=admin=>admin?api('admin/menu').catch(e=>{if(saved()?.preview||e.status===403)throw e;return api('menu')}):api('menu')
 const newPizza={picks:blank,title:null,price:null,idea:0}
 async function bearer(){
  const session=saved()
@@ -113,11 +113,11 @@ async function checkout(order,email){
  })
  return new Promise((resolve,reject)=>new window.Razorpay({key:order.key,order_id:order.gateway,amount:order.total*100,currency:'INR',name:'Forno',prefill:{email},handler:resolve,modal:{ondismiss:()=>reject(Error('Checkout closed. The reservation expires after 15 minutes.'))}}).open())
 }
-function Password(){
+function Password({label='Password',name='password',autoComplete}){
  const [show,setShow]=useState(false)
- return <label>Password<span className="secret">
-  <input name="password" aria-label="Password" type={show?'text':'password'} autoCapitalize="none" autoCorrect="off" spellCheck="false" required minLength="8" maxLength="128"/>
-  <button type="button" aria-label={show?'Hide password':'Show password'} onClick={()=>setShow(!show)}>{show?<EyeOff size={20}/>:<Eye size={20}/>}</button>
+ return <label>{label}<span className="secret">
+  <input name={name} aria-label={label} autoComplete={autoComplete} type={show?'text':'password'} autoCapitalize="none" autoCorrect="off" spellCheck="false" required minLength="8" maxLength="128"/>
+  <button type="button" aria-label={(show?'Hide ':'Show ')+label.toLowerCase()} onClick={()=>setShow(!show)}>{show?<EyeOff size={20}/>:<Eye size={20}/>}</button>
  </span></label>
 }
 function App(){
@@ -166,7 +166,7 @@ function App(){
  const [cart,setCart]=useState(savedCart),[editing,setEditing]=useState(null)
  const [paid,setPaid]=useState(null),[loaded,setLoaded]=useState(false)
  const [profile,setProfile]=useState(null),[overview,setOverview]=useState(null),[day,setDay]=useState(null)
- const [focus,setFocus]=useState(null)
+ const [focus,setFocus]=useState(null),[changing,setChanging]=useState(false),renewing=useRef(false)
  const [filter,setFilter]=useState('all'),[limit,setLimit]=useState(10)
  useEffect(()=>keepCart(cart),[cart])
  const [team,setTeam]=useState(null),[toast,setToast]=useState('')
@@ -176,7 +176,7 @@ function App(){
  const admin=session?.role==='admin'
  const preview=!!session?.preview
  const [registrationEmail,setRegistrationEmail]=useState('')
- const go=target=>{setRegistrationEmail('');setNav(false);setPage(target);setDay(null);setFocus(null);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
+ const go=target=>{setRegistrationEmail('');setNav(false);setPage(target);setChanging(false);setDay(null);setFocus(null);setNotice('');setError('');setLink('');window.scrollTo(0,0)}
  const showMenu=()=>{
    if(page!=='menu')go('menu')
    setNav(false)
@@ -202,8 +202,12 @@ function App(){
       if(admin&&page==='team'){const t=await api('admin/team');if(active)setTeam(t)}
      }catch(e){
        if(!active)return
-       if(preview&&e.status===401){
+       // A password change is under way, so the old login may fail for a moment.
+       if(renewing.current)return
+       if(preview?e.status===401:admin&&e.status===403){
+         forgetCustomers();setOverview(null);setTeam(null);setLoaded(false)
          sessionStorage.removeItem('forno');setSession(null);setOrders([]);setMenu(null);go('admin')
+         if(!preview)return setError('Your kitchen sign-in has ended. Sign in again.')
        }
        setError(e.message)
      }
@@ -414,6 +418,20 @@ function App(){
    const form=e.currentTarget
    invite(new FormData(form).get('email')).then(()=>form.reset())
  }
+ const changePassword=e=>{
+   e.preventDefault()
+   const {old,password,repeat}=Object.fromEntries(new FormData(e.currentTarget))
+   run(async()=>{
+     if(!/[0-9]/.test(password))throw Error('Include a number in your new password')
+     if(password!==repeat)throw Error('The two new passwords do not match')
+     renewing.current=true
+     try{
+       const data=await api('admin/password',{old,password})
+       sessionStorage.setItem('forno',JSON.stringify(data));setSession(data)
+       setChanging(false);setNotice('Password changed. Other devices using this login were signed out.')
+     }finally{renewing.current=false}
+   })
+ }
  const removeMember=email=>{
    if(confirm('Remove '+email+' from the kitchen team? They lose access straight away.'))
      run(async()=>{await api('admin/team/remove',{email});setTeam(await api('admin/team'));setNotice(email+' was removed')})
@@ -555,7 +573,7 @@ function App(){
   {!['verify','reset'].includes(page)&&<label>Email<input name="email" type="email" defaultValue={registrationEmail} required/></label>}
   {!['forgot','verify'].includes(page)&&<Password/>}
   {['reset','register'].includes(page)&&<p>Use at least 8 characters including a number.</p>}
-  {page==='admin'&&<p>Demo login · admin@forno.test / FornoDemo123!</p>}
+  {page==='admin'&&<><p>Demo login · admin@forno.test / FornoDemo123!</p><p>On the team and forgot your password? Ask the owner for a new login.</p></>}
   <button disabled={busy} className="red">{{login:'Sign in',admin:'Sign in',forgot:'Send reset link',register:'Register',verify:'Verify email',reset:'Save password'}[page]}</button>
   {page==='login'?<div className="split"><button type="button" onClick={()=>go('register')}>Register</button><button type="button" onClick={()=>go('forgot')}>Forgot password?</button></div>:<button type="button" onClick={()=>go('login')}>Customer sign in</button>}
   {page==='login'&&<p className="staff">Got a kitchen login by email? <button type="button" onClick={()=>go('admin')}>Kitchen sign in</button></p>}
@@ -600,13 +618,16 @@ function App(){
   </div></form></>}
  {page==='team'&&<><h2>Kitchen team</h2>
  <form className="panel order" onSubmit={addMember}><h3>Add someone</h3>
-  <p>Forno emails them their own password. They can manage orders and stock, add others, and get stock and order emails.</p>
+  <p>Forno emails them their own password. They can manage orders and stock, add others, and get stock and order emails. {team?.owner&&'If someone forgets their password, remove them and add them again.'}</p>
   <label>Email<input name="email" type="email" required maxLength="254" placeholder="name@example.com"/></label>
   <button className="red" disabled={busy}>{busy?'Sending…':'Send login'}</button></form>
  {team&&<section className="panel order"><h3>Members</h3>{team.members.map(m=><div key={m.email} className="member">
   <span>{m.email}<small>{m.owner?'Owner':m.shared?'Public login from the README':'Added by '+m.by}</small></span>
-  {!m.owner&&!m.shared&&<button disabled={busy} onClick={()=>invite(m.email)}>New password</button>}
-  {!m.owner&&team.owner&&<button disabled={busy} onClick={()=>removeMember(m.email)}>Remove</button>}</div>)}</section>}</>}
+  {m.you&&!m.shared&&<button disabled={busy} aria-expanded={changing} onClick={()=>setChanging(!changing)}>{changing?'Cancel':'Change password'}</button>}
+  {!m.owner&&team.owner&&<button disabled={busy} onClick={()=>removeMember(m.email)}>Remove</button>}
+  {m.you&&changing&&<form className="change" onSubmit={changePassword}>
+   <Password label="Old password" name="old" autoComplete="current-password"/><Password label="New password" autoComplete="new-password"/><Password label="New password again" name="repeat" autoComplete="new-password"/>
+   <p>Use at least 8 characters including a number.</p><button className="red" disabled={busy}>Save password</button></form>}</div>)}</section>}</>}
  </main>
  <footer className="wrap split"><span>Forno Pizza Kitchen · {preview?'Demo kitchen':config.local?'Local MongoDB':demo?'Local demo':'Test checkout'}</span>{!session&&<button onClick={()=>go('admin')}>Kitchen sign in</button>}</footer>
  </>

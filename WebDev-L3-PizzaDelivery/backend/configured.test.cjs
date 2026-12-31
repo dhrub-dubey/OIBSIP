@@ -149,6 +149,7 @@ test('the README login works as a kitchen member until the owner removes it',asy
   // Its password is public, so nobody can change it, and no email goes to it.
   await call('admin/team',{email:login.email},shared.token,403)
   await call('admin/team',{email:login.email},live,400)
+  await call('admin/password',{old:login.password,password:'Another-1234'},shared.token,403)
   // Removing it works at once and survives a restart. The login then opens the sample kitchen.
   await call('admin/team/remove',{email:login.email},live)
   await call('admin/orders',null,shared.token,403)

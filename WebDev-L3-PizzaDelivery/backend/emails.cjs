@@ -64,7 +64,7 @@ function newOrder(order,url){
 
 function welcome(email,password,by,url){
   const subject='Your Forno kitchen login'
-  const summary=by+' gave you access to the Forno kitchen. You will also get stock and order emails.'
+  const summary=by+' gave you access to the Forno kitchen. You will also get stock and order emails. You can change this password under Team.'
   const row=(label,value)=>`<tr><td style="padding:16px 16px 0;${sans}font-size:13px;color:#c9b9a4;">${label}</td></tr><tr><td style="padding:4px 16px 14px;font-family:Consolas,Menlo,monospace;font-size:18px;color:#f8eddc;">${safe(value)}</td></tr>`
   const body=`<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#1f1610" style="background:#1f1610;border:1px solid #3a2c22;">${row('Email',email)}${row('Password',password)}</table>`
   return {subject,text:[summary,'','Email: '+email,'Password: '+password,'','Sign in to the kitchen: '+kitchen(url),'If you did not expect this, ignore this email.'].join('\n'),

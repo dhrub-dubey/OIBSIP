@@ -403,3 +403,5 @@ nav.open{gap:4px}
 @media(prefers-reduced-motion:reduce){
 *,*:before,*:after{animation:none!important;transition:none!important}
 }
+.change{flex:0 0 100%;padding:4px 0 14px}
+.change label{max-width:480px}

@@ -26,7 +26,7 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     if(!await t.get('stock','menu'))await t.put('stock',{_id:'menu',counts:items.map(()=>50),threshold,alerted:[]})
   })
   // The login in the README is a kitchen member that the owner can remove. It is added once, so a removal survives restarts.
-  const shareLogin=async t=>t.put('staff',{_id:demoLogin.email,password:sharedPassword,version:token().slice(0,16),by:svc.admin,created:Date.now(),sent:0})
+  const shareLogin=async t=>t.put('staff',{_id:demoLogin.email,password:sharedPassword,version:token().slice(0,16),by:svc.admin,created:Date.now()})
   const sharedPassword=demo?null:await hash(demoLogin.password)
   if(!demo)await db(async t=>{
     if(await t.get('settings','shared-login'))return
@@ -289,9 +289,9 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
   app.get('/api/admin/team',async(req,res)=>{
     const staff=await db(t=>t.list('staff'))
     res.json({owner:isOwner(req),members:[{email:svc.admin,owner:true},
-      ...staff.sort((a,b)=>a.created-b.created).map(m=>({email:m._id,by:m.by,shared:m._id===demoLogin.email||undefined}))]})
+      ...staff.sort((a,b)=>a.created-b.created).map(m=>({email:m._id,by:m.by,shared:m._id===demoLogin.email||undefined,you:m._id===req.user.email||undefined}))]})
   })
-  // Adds a member, or sends an existing one a new password. The password is only ever sent to that person.
+  // The password is only ever sent to the new member. If it is lost, the owner removes them and adds them again.
   app.post('/api/admin/team',async(req,res)=>{
     const email=String(req.body?.email||'').trim().toLowerCase()
     ensure(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)&&email.length<255,'Enter a valid email')
@@ -308,17 +308,35 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     inviting.add(email)
     try{
       const staff=await db(t=>t.list('staff'))
-      const old=staff.find(m=>m._id===email)
-      ensure(old||staff.length<20,'The team is full. Ask the owner to remove someone first.',409)
-      ensure(!old||Date.now()-old.sent>60000,'Wait a minute before sending another password.',429)
+      ensure(!staff.some(m=>m._id===email),'Already on the team. To send a new login, the owner can remove them and add them again.')
+      ensure(staff.length<20,'The team is full. Ask the owner to remove someone first.',409)
       const password=newPassword()
       const {subject,text,html}=welcome(email,password,req.user.email,svc.url)
-      const row={_id:email,password:await hash(password),version:token().slice(0,16),by:old?.by||req.user.email,created:old?.created||Date.now(),sent:Date.now()}
+      const row={_id:email,password:await hash(password),version:token().slice(0,16),by:req.user.email,created:Date.now()}
       try{await svc.mail(email,subject,text,html)}
       catch(e){console.error('Login email failed:',e.message);ensure(false,'The email could not be sent, so nothing was changed. Try again.',502)}
       await db(t=>t.put('staff',row))
       res.json({message:'Login sent to '+email+'. Ask them to check Spam too.',password:demo?password:undefined})
     }finally{inviting.delete(email)}
+  })
+  // Members change their own password with the old one. Their other sessions end, and this one gets a new token.
+  app.post('/api/admin/password',async(req,res)=>{
+    const {email,member}=req.user,{old,password}=req.body||{}
+    ensure(member,'The owner password is set on the server')
+    ensure(email!==demoLogin.email,'The README login keeps its password',403)
+    const key='password:'+email
+    attempts.set(key,(attempts.get(key)||0)+1)
+    ensure(attempts.get(key)<=10,'Try again in a minute',429)
+    ensure(typeof password==='string'&&password.length>=8&&password.length<=128&&/\d/.test(password),'Use 8–128 characters including a number')
+    const row=await db(t=>t.get('staff',email))
+    ensure(typeof old==='string'&&old.length<=128&&row&&await matches(old,row.password),'Your old password is not right')
+    ensure(old!==password,'Choose a password you are not using now')
+    const next={...row,password:await hash(password),version:token().slice(0,16)}
+    await db(async t=>{
+      ensure((await t.get('staff',email))?.version===member,'Your login just changed. Sign in again.',403)
+      await t.put('staff',next)
+    })
+    res.json({email,role:'admin',token:svc.sign({email,role:'admin',member:next.version})})
   })
   app.post('/api/admin/team/remove',async(req,res)=>{
     ensure(isOwner(req),'Only the owner can remove members',403)
