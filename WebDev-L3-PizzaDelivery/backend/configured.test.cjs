@@ -160,10 +160,16 @@ test('the README login works as a kitchen member until the owner removes it',asy
   const sample=await call('auth/admin',login)
   assert.ok(sample.preview)
   assert.ok(!(await call('admin/orders',null,sample.token)).some(o=>o._id==='live1'))
-  // The owner can bring it back. The old session stays closed.
+  assert.deepEqual(await call('admin/rejoin',{},sample.token),{})
+  await call('admin/rejoin',{},shared.token,403)
+  // The owner can bring it back. The old session stays closed, and an open sample kitchen gets the real one.
   await call('admin/team',{email:login.email},sample.token,403)
   await call('admin/team',{email:login.email},live)
   await call('admin/orders',null,shared.token,403)
+  const back=await call('admin/rejoin',{},sample.token)
+  assert.equal(back.preview,undefined)
+  assert.equal((await call('admin/orders',null,back.token))[0]._id,'live1')
+  assert.deepEqual(await call('admin/rejoin',{},live),{})
   assert.equal((await call('admin/orders',null,(await call('auth/admin',login)).token))[0]._id,'live1')
   assert.ok(!mails.some(m=>m.to===login.email))
 })

@@ -88,6 +88,11 @@ async function start(demo=false,port=Number(process.env.PORT||3000),{local=false
     ensure(!req.preview,'Unavailable in the demo kitchen',403)
     next()
   })
+  // A sample kitchen only opens with the right password, so it can become the real one when the owner gives access back.
+  kitchen.post('/rejoin',async(req,res)=>{
+    const {email}=demoLogin,row=req.preview&&await db(t=>t.get('staff',email))
+    res.json(row?{email,role:'admin',token:svc.sign({email,role:'admin',member:row.version})}:{})
+  })
   kitchen.post('/end-preview',(req,res)=>{
     if(req.preview)previews.close(req.headers.authorization.slice(7))
     res.json({ok:true})

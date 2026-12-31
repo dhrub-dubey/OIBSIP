@@ -192,6 +192,15 @@ function App(){
    const refresh=async all=>{
      setAlerts(alertState())
      try{
+      if(preview){
+       const data=await api('admin/rejoin',{})
+       if(!active)return
+       if(data.token){
+        forgetCustomers();setOverview(null);setOrders([]);setLoaded(false);setMenu(null);setDraft(newPizza);setFilter('all')
+        sessionStorage.setItem('forno',JSON.stringify(data));setSession(data)
+        go('orders');return setNotice('You have access to the real kitchen again.')
+       }
+      }
       const m=await loadMenu(admin)
       if(active)setMenu(m)
       if(session&&(all||['orders','success'].includes(page))){
@@ -259,7 +268,7 @@ function App(){
  }
  // Compares with the last list to announce new orders to the kitchen and progress to the customer.
  function track(list,{recipes,stages}){
-   const who=session.role+session.email
+   const who=session.role+session.email+preview
    const old=seen.current.who===who?seen.current.stage:null
    // A late reply must not move an order back and announce it twice.
    seen.current={who,stage:{...old,...Object.fromEntries(list.map(o=>[o._id,Math.max(o.stage,old?.[o._id]??0)]))}}
